@@ -122,15 +122,20 @@ int main(int argc,char** argv){
  std::cout<<"Compressor band click verified\n";
  auto* threshold=dynamic_cast<juce::RangedAudioParameter*>(compressorParameters.getUnchecked(6));auto* thresholdControl=named(*panel,"THRESHOLD");
  auto* thresholdKnob=dynamic_cast<ml::RotaryParameterControl*>(thresholdControl);
+ std::cout<<"Threshold control lookup: "<<(threshold&&thresholdKnob?"found":"missing")<<"\n";
  if(!threshold||!thresholdKnob)return 56;
  const auto thresholdNeutral=threshold->convertTo0to1(0.f);threshold->setValue(.65f);
+ std::cout<<"Threshold set for reset check: "<<threshold->getValue()<<"\n";
  const auto knobPoint=thresholdKnob->getLocalBounds().toFloat().getCentre();
  thresholdKnob->mouseDown(mouse(*thresholdKnob,juce::ModifierKeys::rightButtonModifier,knobPoint));
+ std::cout<<"Threshold reset gesture complete: "<<threshold->getValue()<<" expected "<<thresholdNeutral<<"\n";
  if(std::abs(threshold->getValue()-thresholdNeutral)>.001f)return 57;
  const auto beforeAutomation=threshold->getValue();
+ std::cout<<"Threshold automation gesture begin\n";
  thresholdKnob->mouseDown(mouse(*thresholdKnob,juce::ModifierKeys::leftButtonModifier,knobPoint));
  thresholdKnob->mouseDrag(mouse(*thresholdKnob,juce::ModifierKeys::leftButtonModifier,{knobPoint.x,knobPoint.y-24.f}));
  thresholdKnob->mouseUp(mouse(*thresholdKnob,juce::ModifierKeys{},knobPoint));
+ std::cout<<"Threshold automation gesture complete: "<<threshold->getValue()<<"\n";
  if(std::abs(threshold->getValue()-beforeAutomation)<.001f){std::cerr<<"Compressor knob gesture did not update its host parameter\n";return 58;}
  std::cout<<"Compressor knob automation verified\n";
  const auto enabledBeforeDoubleClick=lowEnable->getValue();
