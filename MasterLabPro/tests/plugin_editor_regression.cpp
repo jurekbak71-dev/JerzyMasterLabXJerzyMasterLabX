@@ -264,11 +264,15 @@ int main(int argc,char** argv){
  stereoizeComponent->mouseDown(stereoizeDown);stereoizeComponent->mouseUp(stereoizeUp);
  if(stereoParameters.getUnchecked(22)->getValue()<.99f)return 27;
  std::cout<<"Stereoize button clicked\n";
- const auto bandStateBefore=stereoParameters.getUnchecked(15)->getValue();
- const auto bandTogglePoint=juce::Point<float>(float(stereoPanel->getWidth())*.2f,float(stereoPanel->getHeight())*.44f);
+ const auto bandStateBefore=stereoParameters.getUnchecked(16)->getValue();
+ const int stereoAreaHeight=stereoPanel->getHeight()-8;
+ const int stereoPlotHeight=stereoAreaHeight-30-29;
+ const int stereoControlsHeight=std::min(115,stereoPlotHeight/2);
+ const float bandLabelY=float(stereoPanel->getHeight()-57-stereoControlsHeight+10);
+ const auto bandTogglePoint=juce::Point<float>(float(stereoPanel->getWidth())*.2f,bandLabelY);
  const auto bandToggle=mouse(*stereoPanel,juce::ModifierKeys::leftButtonModifier,bandTogglePoint);
  stereoPanel->mouseDown(bandToggle);stereoPanel->mouseUp(bandToggle);
- if(stereoParameters.getUnchecked(15)->getValue()==bandStateBefore){std::cerr<<"Stereo per-band switch did not change its host parameter\n";return 28;}
+ if(stereoParameters.getUnchecked(16)->getValue()==bandStateBefore){std::cerr<<"Stereo per-band switch did not change its host parameter\n";return 28;}
  // Exercise real editor gesture, not just screenshot creation.
  std::array<float,7> widthsBefore{};for(int i=0;i<7;++i)widthsBefore[size_t(i)]=stereoParameters.getUnchecked(i)->getValue();
  const auto point=juce::Point<float>(float(stereoPanel->getWidth())*.39f,float(stereoPanel->getHeight())*.24f);

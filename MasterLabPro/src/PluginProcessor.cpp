@@ -318,7 +318,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    adjust(info.parameters[*dragIndex],*dragIndex==base?std::min(0.f,x*66-60):*dragIndex==base+1?std::pow(20.f,y):24*y);
    repaint();
   }
-  static juce::Rectangle<float> graphArea(juce::Rectangle<float> area){area.removeFromTop(22);return area.reduced(11,8);}
+  static juce::Rectangle<float> graphArea(juce::Rectangle<float> area){area.removeFromTop(36);return area.reduced(11,8);}
   void drawPlots(juce::Graphics& g){
    constexpr uint32_t colours[]{0xff58bde8,0xffe3ad60,0xffcb9cea};
    const char* names[]{"TRANSFER CURVE","BEFORE / AFTER SPECTRUM","OSCILLOSCOPE / GAIN REDUCTION"};
@@ -356,7 +356,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    const auto& recent=history[displayBank][(position+299)%300];
    if(recent.input>-100){g.setColour(juce::Colours::white);g.fillEllipse(juce::Rectangle<float>(7,7).withCentre(transferPoint(recent.input,recent.output)));}
    g.setColour(juce::Colour(0xffb9c9d3));g.setFont(8.f);g.drawText("INPUT dBFS",a.getX(),panel.getBottom()-13,80,11,juce::Justification::left);g.drawText("OUTPUT dBFS",a.getRight()-78,panel.getBottom()-13,78,11,juce::Justification::right);
-   g.setColour(juce::Colour(colour));g.drawText("THR "+juce::String(threshold,1)+" dB  |  RATIO "+juce::String(ratio,1)+":1  |  KNEE "+juce::String(knee,1)+" dB",a.getX()+20,panel.getY()+4,a.getWidth()-28,12,juce::Justification::centredRight);
+   g.setColour(juce::Colour(colour));g.drawText("THR "+juce::String(threshold,1)+" dB  |  RATIO "+juce::String(ratio,1)+":1  |  KNEE "+juce::String(knee,1)+" dB",a.getX()+20,panel.getY()+23,a.getWidth()-28,12,juce::Justification::centredRight);
   }
   void drawSpectrum(juce::Graphics& g,juce::Rectangle<float> panel,const uint32_t* colours){
    const auto a=graphArea(panel);const double rate=std::max(8000.,analyzerRate),hi=std::min(20000.,rate*.5);
@@ -376,7 +376,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     }
    }else{g.setColour(juce::Colour(0xffaab9c2));g.setFont(10.f);g.drawFittedText("WAITING FOR MODULE AUDIO",a.toNearestInt(),juce::Justification::centred,1);}
    for(double f:{lowMid,midHigh}){const auto x=xFor(f);g.setColour(juce::Colour(0xffe6cb68));g.drawVerticalLine(int(x),a.getY(),a.getBottom());g.setFont(8.f);g.drawText(juce::String(f,0)+" Hz",int(x)-26,a.getY(),54,12,juce::Justification::centred);}
-   g.setColour(juce::Colour(colours[0]));g.setFont(8.f);g.drawText("BEFORE",a.getX()+4,panel.getY()+5,52,12,juce::Justification::left);g.setColour(juce::Colour(colours[1]));g.drawText("AFTER",a.getX()+60,panel.getY()+5,45,12,juce::Justification::left);
+   g.setColour(juce::Colour(colours[0]));g.setFont(8.f);g.drawText("BEFORE",a.getX()+4,panel.getY()+23,52,12,juce::Justification::left);g.setColour(juce::Colour(colours[1]));g.drawText("AFTER",a.getX()+60,panel.getY()+23,45,12,juce::Justification::left);
   }
   void drawOscilloscope(juce::Graphics& g,juce::Rectangle<float> panel,const uint32_t* colours){
    const auto a=graphArea(panel);const auto centre=a.getCentreY();
@@ -386,7 +386,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    const auto sampleCount=juce::jlimit<size_t>(8,waveBefore.size(),size_t(std::max(1.,analyzerRate)*windowSeconds/1000.));
    if(haveWave){for(int stream=0;stream<2;++stream){juce::Path line;const auto& wave=stream==0?waveBefore:waveAfter;for(size_t i=0;i<sampleCount;++i){const size_t src=wave.size()-sampleCount+i;auto point=juce::Point<float>(waveArea.getX()+waveArea.getWidth()*float(i)/float(sampleCount-1),waveArea.getCentreY()-juce::jlimit(-verticalRange,verticalRange,wave[src])*waveArea.getHeight()/(2.f*verticalRange));if(i==0)line.startNewSubPath(point);else line.lineTo(point);}g.setColour(juce::Colour(colours[stream]).withAlpha(.92f));g.strokePath(line,juce::PathStrokeType(stream==0?1.4f:2.f));}}
    else{g.setColour(juce::Colour(0xffaab9c2));g.setFont(10.f);g.drawFittedText("WAITING FOR MODULE AUDIO",waveArea.toNearestInt(),juce::Justification::centred,1);}
-   g.setColour(juce::Colour(0xffc3d0d6));g.setFont(8.f);g.drawText("WAVEFORM  "+juce::String(windowSeconds,0)+" ms  /  ±"+juce::String(verticalRange,1),waveArea.getX()+3,panel.getY()+5,140,12,juce::Justification::left);
+   g.setColour(juce::Colour(0xffc3d0d6));g.setFont(8.f);g.drawText("WAVEFORM  "+juce::String(windowSeconds,0)+" ms  /  ±"+juce::String(verticalRange,1),waveArea.getX()+3,panel.getY()+23,140,12,juce::Justification::left);
    const auto displayBank=std::min<size_t>(bank,3);juce::Path gr;const size_t count=history[displayBank].size();bool first=true;
    for(size_t i=0;i<count;++i){const auto& sample=history[displayBank][(position+300-count+i)%300];auto pt=juce::Point<float>(grArea.getX()+grArea.getWidth()*float(i)/float(std::max<size_t>(1,count-1)),grArea.getBottom()-grArea.getHeight()*juce::jlimit(0.f,1.f,sample.reduction/24.f));if(first){gr.startNewSubPath(pt);first=false;}else gr.lineTo(pt);}
    g.setColour(juce::Colour(colours[2]));g.strokePath(gr,juce::PathStrokeType(1.6f));g.setColour(juce::Colour(0xffc3d0d6));g.drawText("GAIN REDUCTION dB  /  10 s history",grArea.getX()+3,grArea.getY(),180,10,juce::Justification::left);
