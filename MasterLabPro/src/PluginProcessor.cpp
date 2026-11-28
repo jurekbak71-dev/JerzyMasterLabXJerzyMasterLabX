@@ -18,6 +18,9 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#if defined(MLP_EDITOR_TEST)
+#include <iostream>
+#endif
 
 namespace ml {
 // Initial VST3 integration: fixed normalized automation lanes, no dynamic host parameter IDs.
@@ -50,9 +53,31 @@ public:
   return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
  }
  void prepareToPlay(double rate,int block) override{
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"prepareToPlay: enter\n";
+#endif
   const std::lock_guard<std::mutex> lock(controlMutex);
-  exchange.resetWhenStopped(host.get());oldHost.reset();oldAutomation.reset();currentRate=rate;currentBlock=uint32_t(std::max(1,block));
-  host->resetGraphWhenStopped();host->prepare(rate,currentBlock);host->submit(order,true);exchange.resetWhenStopped(host.get());
+  exchange.resetWhenStopped(host.get());
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"prepareToPlay: initial exchange reset\n";
+#endif
+  oldHost.reset();oldAutomation.reset();currentRate=rate;currentBlock=uint32_t(std::max(1,block));
+  host->resetGraphWhenStopped();
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"prepareToPlay: graph reset\n";
+#endif
+  host->prepare(rate,currentBlock);
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"prepareToPlay: host prepared\n";
+#endif
+  host->submit(order,true);
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"prepareToPlay: snapshot installed\n";
+#endif
+  exchange.resetWhenStopped(host.get());
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"prepareToPlay: complete\n";
+#endif
  }
  void releaseResources() override{}
  void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override{
