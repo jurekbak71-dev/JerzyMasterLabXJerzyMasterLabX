@@ -60,6 +60,9 @@ target_compile_definitions(mlp_saturation PRIVATE MLP_TECH_KIND=3)
 target_compile_definitions(mlp_delay PRIVATE MLP_TECH_KIND=4)
 add_library(mlp_z_input_compressor MODULE modules/InputCompressor.cpp)
 add_library(mlp_z_stereo_architect MODULE modules/StereoArchitect.cpp)
+add_library(mlp_z_spectral_eq MODULE modules/SpectralEq.cpp)
+target_include_directories(mlp_z_spectral_eq PRIVATE sdk)
+target_compile_definitions(mlp_z_spectral_eq PRIVATE MLP_MODULE_BUILD=1)
 target_include_directories(mlp_z_stereo_architect PRIVATE sdk)
 target_compile_definitions(mlp_z_stereo_architect PRIVATE MLP_MODULE_BUILD=1)
 add_executable(masterlabpro_stereo_test tests/stereo_architect.cpp src/ModuleLoader.cpp)
@@ -76,6 +79,12 @@ find_package(Threads REQUIRED)
 target_link_libraries(masterlabpro_input_compressor_test PRIVATE Threads::Threads)
 add_dependencies(masterlabpro_input_compressor_test mlp_z_input_compressor)
 add_test(NAME input_compressor COMMAND masterlabpro_input_compressor_test "$<TARGET_FILE:mlp_z_input_compressor>")
+
+add_executable(masterlabpro_spectral_eq_test tests/spectral_eq.cpp src/ModuleLoader.cpp)
+target_include_directories(masterlabpro_spectral_eq_test PRIVATE src sdk)
+target_link_libraries(masterlabpro_spectral_eq_test PRIVATE ${CMAKE_DL_LIBS})
+add_dependencies(masterlabpro_spectral_eq_test mlp_z_spectral_eq)
+add_test(NAME spectral_eq_processor COMMAND masterlabpro_spectral_eq_test "$<TARGET_FILE:mlp_z_spectral_eq>")
 
 add_executable(masterlabpro_module_loader_test tests/module_loader.cpp src/ModuleLoader.cpp)
 target_include_directories(masterlabpro_module_loader_test PRIVATE src sdk)
@@ -157,9 +166,10 @@ target_compile_definitions(masterlabpro_module_benchmark PRIVATE
   TEST_SHARED_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
 add_dependencies(masterlabpro_module_benchmark mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export mlp_incompatible)
 
-foreach(target mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export mlp_incompatible
+foreach(target mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export mlp_incompatible mlp_z_spectral_eq
                masterlabpro_module_loader_test masterlabpro_module_matrix_test masterlabpro_modular_graph_test
-               masterlabpro_graph_concurrency_test masterlabpro_module_rack_host_test masterlabpro_module_benchmark)
+               masterlabpro_graph_concurrency_test masterlabpro_module_rack_host_test masterlabpro_module_benchmark
+               masterlabpro_spectral_eq_test)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /WX /permissive-)
   else()
@@ -167,7 +177,7 @@ foreach(target mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export ml
   endif()
 endforeach()
 foreach(target masterlabpro_module_loader_test masterlabpro_module_matrix_test masterlabpro_modular_graph_test
-               masterlabpro_graph_concurrency_test masterlabpro_module_rack_host_test)
+               masterlabpro_graph_concurrency_test masterlabpro_module_rack_host_test masterlabpro_spectral_eq_test)
   if(MSVC)
     target_compile_options(${target} PRIVATE /UNDEBUG)
   else()
@@ -252,7 +262,7 @@ if(MASTERLABPRO_VST3)
   if(NOT WIN32)
     target_link_libraries(MasterLabPro PRIVATE ${CMAKE_DL_LIBS})
   endif()
-  add_dependencies(MasterLabPro mlp_unity mlp_gain mlp_saturation mlp_delay mlp_z_input_compressor mlp_z_stereo_architect)
+  add_dependencies(MasterLabPro mlp_unity mlp_gain mlp_saturation mlp_delay mlp_z_input_compressor mlp_z_stereo_architect mlp_z_spectral_eq)
 endif()
 
 if(MASTERLABPRO_VST3 AND WIN32)

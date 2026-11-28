@@ -4,6 +4,7 @@
 #include "RotaryParameterControl.h"
 #include "masterlabpro_input_compressor.h"
 #include "StereoArchitectSettings.h"
+#include "masterlabpro_spectral_eq.h"
 #include <memory>
 #include <vector>
 #include <iostream>
@@ -304,4 +305,36 @@ int main(int argc,char** argv){
  }
  editor.reset();stereo->releaseResources();
  std::cout<<"PASS Stereo Architect editor and three scaled renders\n";
+ std::cout<<"Creating Spectral EQ fixture processor\n";
+ auto spectral=create();spectral->prepareToPlay(48000,256);
+ state.modules[0].typeHi=MLP_SPECTRAL_EQ_TYPE_HI;state.modules[0].typeLo=MLP_SPECTRAL_EQ_TYPE_LO;
+ state.modules[0].parameters={{2,6},{49,0},{50,0}};
+ if(!ml::RackStateCodec::encode(state,bytes))return 68;
+ spectral->setStateInformation(bytes.data(),int(bytes.size()));editor.reset(spectral->createEditor());
+ tiles=find<ml::RackTiles>(*editor);if(!tiles)return 69;
+ tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ auto* eqPanel=named(*editor,"Spectral EQ Panel");if(!eqPanel)return 70;
+ const juce::Component* firstBand=nullptr;
+ for(int band=1;band<=16;++band){
+  const auto name=juce::String("Spectral EQ Band ")+juce::String(band).paddedLeft('0',2);auto* button=named(*eqPanel,name);
+  if(!button||button->getWidth()<30||button->getHeight()<20||!eqPanel->getLocalBounds().contains(button->getBounds())){std::cerr<<"Spectral EQ band button missing or clipped: "<<name<<'\n';return 71;}
+  if(!firstBand)firstBand=button;else if(button->getY()!=firstBand->getY()||button->getHeight()!=firstBand->getHeight())return 72;
+ }
+ auto* focus=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Module Focus"));if(!focus||eqPanel->getHeight()<500)return 81;
+ click(*focus);if(eqPanel->getHeight()>=500)return 82;click(*focus);if(eqPanel->getHeight()<500)return 83;
+ auto* mode=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Channel Mode"));if(!mode)return 73;
+ const auto eqParameters=spectral->getParameters();if(eqParameters.size()<MLP_SPECTRAL_EQ_RELEASE_PARAMETER)return 74;
+ auto* hostMode=eqParameters.getUnchecked(MLP_SPECTRAL_EQ_MODE_PARAMETER-1);const auto modeBefore=hostMode->getValue();click(*mode);
+ if(hostMode->getValue()==modeBefore)return 75;
+ auto* bandOne=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Band 01"));if(!bandOne)return 76;click(*bandOne);
+ auto* gainControl=dynamic_cast<ml::RotaryParameterControl*>(named(*eqPanel,"Band 01 Gain"));if(!gainControl)return 77;
+ auto* hostGain=eqParameters.getUnchecked(1);const auto gainBefore=hostGain->getValue();const auto gainPoint=gainControl->getLocalBounds().toFloat().getCentre();
+ gainControl->mouseDown(mouse(*gainControl,juce::ModifierKeys::leftButtonModifier,gainPoint));
+ gainControl->mouseDrag(mouse(*gainControl,juce::ModifierKeys::leftButtonModifier,{gainPoint.x,gainPoint.y-22.f}));
+ gainControl->mouseUp(mouse(*gainControl,juce::ModifierKeys{},gainPoint));
+ if(std::abs(hostGain->getValue()-gainBefore)<.001f){std::cerr<<"Spectral EQ band control failed to update host parameter\n";return 78;}
+ if(!named(*eqPanel,"Dynamic Amount")||!named(*eqPanel,"Dynamic Threshold")||!named(*eqPanel,"Dynamic Attack")||!named(*eqPanel,"Dynamic Release"))return 79;
+ if(!saveSnapshot(*editor,"spectral-eq-module-focus.png"))return 80;
+ editor.reset();spectral->releaseResources();
+ std::cout<<"PASS Spectral EQ GUI controls, parameter gestures and render\n";
 }
