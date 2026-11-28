@@ -164,6 +164,10 @@ int main(int argc,char** argv){
  for(const auto [w,h,label]:{std::tuple<int,int,const char*>{1200,750,"100"},{960,600,"150"},{800,500,"200"}}){
   editor->setSize(w,h);juce::Timer::callPendingTimersSynchronously();
   if(panel->getHeight()<h-25)return 59;
+  for(const auto* name:{"Compressor LOW","Compressor MID","Compressor HIGH","Compressor SUM","Compressor CROSSOVER"}){
+   auto* button=named(*panel,name);
+   if(!button||button->getWidth()<70||button->getY()!=firstHeaderButton->getY())return 67;
+  }
   if(auto* control=find<ml::RotaryParameterControl>(*panel);!control||control->dialDiameter()<50.f)return 60;
   if(!saveSnapshot(*editor,juce::String("input-compressor-resize-")+label+".png"))return 61;
  }

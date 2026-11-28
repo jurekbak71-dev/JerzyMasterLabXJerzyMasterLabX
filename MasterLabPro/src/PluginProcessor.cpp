@@ -245,12 +245,12 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    auto area=getLocalBounds().reduced(8,5);
    auto header=area.removeFromTop(34);
    const int width=header.getWidth();
-   const int bankWidth=width*40/100/5;
+   const int bankWidth=width*49/100/5;
    for(size_t i=0;i<banks.size();++i)banks[i].setBounds(header.removeFromLeft(bankWidth).reduced(2,1));
-   analog.setBounds(header.removeFromLeft(width*9/100).reduced(2,1));
-   bypass.setBounds(header.removeFromLeft(width*9/100).reduced(2,1));
-   deltaButton.setBounds(header.removeFromLeft(width*12/100).reduced(2,1));
-   focusButton.setBounds(header.removeFromLeft(width*12/100).reduced(2,1));
+   analog.setBounds(header.removeFromLeft(width*75/1000).reduced(2,1));
+   bypass.setBounds(header.removeFromLeft(width*75/1000).reduced(2,1));
+   deltaButton.setBounds(header.removeFromLeft(width*11/100).reduced(2,1));
+   focusButton.setBounds(header.removeFromLeft(width*11/100).reduced(2,1));
    removeButton.setBounds(header.reduced(2,1));
    area.removeFromBottom(19);
    const int controlHeight=juce::jlimit(96,340,area.getHeight()*42/100);
