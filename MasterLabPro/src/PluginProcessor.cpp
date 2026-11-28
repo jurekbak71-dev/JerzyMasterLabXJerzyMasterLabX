@@ -154,11 +154,23 @@ public:
  }
 private:
  void replaceHost(const RackState& state){
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"replaceHost: enter, modules="<<state.modules.size()<<"\n";
+#endif
   auto replacement=std::make_unique<ModuleRackHost>();
   const auto root=dataRoot().getChildFile("modules");
   replacement->scan(std::filesystem::path(root.getFullPathName().toWideCharPointer()));
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"replaceHost: scan complete, types="<<replacement->availableTypes().size()<<"\n";
+#endif
   replacement->prepare(currentRate,currentBlock);
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"replaceHost: prepare complete\n";
+#endif
   RackOrder restored;replacement->restoreStateWhenStopped(state,restored);
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"replaceHost: restore complete, occupied="<<std::count_if(restored.slots().begin(),restored.slots().end(),[](auto id){return id!=0;})<<"\n";
+#endif
   // Freeze automation of the outgoing host at its current module values.
   // Existing snapshots retain the old reader; during the transition use a per-host context below.
   for(unsigned i=0;i<params.size();++i)automation->frozenValues[i]=params[i]->get();
@@ -178,7 +190,13 @@ private:
    }
   }
   host->submit(order,true);
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"replaceHost: snapshot installed\n";
+#endif
   exchange.publish(host.get());
+#if defined(MLP_EDITOR_TEST)
+  std::cerr<<"replaceHost: exchange published\n";
+#endif
  }
  struct AutomationContext{PluginProcessor* owner=nullptr;std::atomic<bool> frozen{false};std::array<float,640> frozenValues{};};
  void bindHost(ModuleRackHost& h,AutomationContext& context){context.owner=this;h.bindAutomation(&context,[](const void* raw,uint32_t index)noexcept{const auto& c=*static_cast<const AutomationContext*>(raw);return c.frozen.load(std::memory_order_acquire)?c.frozenValues[index]:c.owner->params[index]->get();});}

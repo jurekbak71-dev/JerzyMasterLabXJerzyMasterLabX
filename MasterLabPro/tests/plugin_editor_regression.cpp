@@ -74,9 +74,13 @@ int main(int argc,char** argv){
  state.modules[0].typeHi=MLP_INPUT_COMPRESSOR_HI;
  state.modules[0].typeLo=MLP_INPUT_COMPRESSOR_LO;
  state.modules[0].parameters={{103,-20},{113,3}};
+ std::cout<<"Encoding compressor state\n";
  if(!ml::RackStateCodec::encode(state,bytes))return 9;
+ std::cout<<"Compressor state encoded\n";
  compressor->setStateInformation(bytes.data(),int(bytes.size()));
+ std::cout<<"Compressor state restored\n";
  editor.reset(compressor->createEditor());
+ std::cout<<"Compressor editor created\n";
  tiles=find<ml::RackTiles>(*editor);
  if(!tiles)return 10;
  auto* tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
