@@ -465,6 +465,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   std::vector<std::vector<size_t>> controlGroups;std::vector<juce::String> groupTitles;
  };
  class SpectralEqPanel final:public juce::Component,private juce::Timer {
+  static constexpr size_t bandCount=MLP_SPECTRAL_EQ_BAND_COUNT;
   using EditorParam=PluginProcessor::EditorParameterInfo;
   class BandButton final:public StudioButton {
   public:
@@ -570,7 +571,6 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   juce::Label title,curveHint;std::array<BandButton,bandCount> bands{};StudioButton modeButton{"STEREO"},focusButton{"MODULE FOCUS"},removeButton{"REMOVE"};
   std::unique_ptr<juce::ParameterAttachment> modeAttachment;std::vector<std::unique_ptr<RotaryParameterControl>> bandKnobs,globalControls;
   juce::Rectangle<float> plot{};std::optional<size_t> dragIndex;size_t selectedBand=0;bool focused=false;std::function<void(bool)> onFocus;
-  static constexpr size_t bandCount=MLP_SPECTRAL_EQ_BAND_COUNT;
  };
  class StereoPanel final:public juce::Component,private juce::Timer {
  public:
