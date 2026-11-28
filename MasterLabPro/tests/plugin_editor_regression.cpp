@@ -90,7 +90,7 @@ int main(int argc,char** argv){
  auto* panel=named(*editor,"Input Compressor Panel");
  std::cout<<"Compressor panel name search complete: "<<(panel?"found":"missing")<<"\n";
  if(panel)std::cout<<"Searching compressor Stereo Link control\n";
- auto* stereoLink=panel?named(*panel,"Stereo Link"):nullptr;
+ auto* stereoLink=panel?named(*panel,"STEREO LINK"):nullptr;
  std::cout<<"Compressor Stereo Link search complete: "<<(stereoLink?"found":"missing")<<"\n";
  if(!panel||!stereoLink)return 11;
  std::cout<<"Compressor panel acquired\n";
