@@ -160,6 +160,7 @@ jobs:
             reports/vst3-compressor-instances.json
             input-compressor-*.png
             stereo-architect-*.png
+            spectral-eq-*.png
             reports/input-compressor-transfer.csv
             reports/input-compressor-transfer.csv.bands.csv
             reports/input-compressor-dsp.log
