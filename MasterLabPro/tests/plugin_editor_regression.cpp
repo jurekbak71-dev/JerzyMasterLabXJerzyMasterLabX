@@ -132,6 +132,7 @@ int main(int argc,char** argv){
  thresholdKnob->mouseDown(mouse(*thresholdKnob,juce::ModifierKeys::rightButtonModifier,knobPoint));
  std::cout<<"Threshold reset gesture complete: "<<threshold->getValue()<<" expected "<<thresholdNeutral<<"\n";
  if(std::abs(threshold->getValue()-thresholdNeutral)>.001f)return 57;
+ threshold->setValue(.5f);
  const auto beforeAutomation=threshold->getValue();
  std::cout<<"Threshold automation gesture begin\n";
  thresholdKnob->mouseDown(mouse(*thresholdKnob,juce::ModifierKeys::leftButtonModifier,knobPoint));
