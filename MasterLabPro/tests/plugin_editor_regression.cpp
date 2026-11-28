@@ -83,9 +83,12 @@ int main(int argc,char** argv){
  std::cout<<"Compressor editor created\n";
  tiles=find<ml::RackTiles>(*editor);
  if(!tiles)return 10;
+ std::cout<<"Compressor rack tiles found\n";
  auto* tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ std::cout<<"Compressor rack tile selected\n";
  auto* panel=named(*editor,"Input Compressor Panel");
  if(!panel||!named(*panel,"Stereo Link"))return 11;
+ std::cout<<"Compressor panel acquired\n";
  const juce::Component* firstHeaderButton=nullptr;
  for(const auto* name:{"Compressor LOW","Compressor MID","Compressor HIGH","Compressor SUM","Compressor CROSSOVER","Compressor Mode","Compressor Bypass","Compressor Delta Listen","Compressor Module Focus","Compressor Remove"}){
   auto* button=named(*panel,name);
@@ -99,6 +102,7 @@ int main(int argc,char** argv){
    std::cerr<<"Compressor header is not a single aligned row\n";return 31;
   }
  }
+ std::cout<<"Compressor header layout verified\n";
  for(const auto* name:{"LOW compression enable","MID compression enable","HIGH compression enable","SUM compression enable"})if(named(*panel,name)){std::cerr<<"Separate ON/OFF button remains: "<<name<<'\n';return 32;}
  auto* lowButton=dynamic_cast<juce::Button*>(named(*panel,"Compressor LOW"));
  const auto compressorParameters=compressor->getParameters();
@@ -110,6 +114,7 @@ int main(int argc,char** argv){
  const auto lowMouseUp=mouse(*lowButton,juce::ModifierKeys{},lowButtonPoint);
  lowComponent->mouseDown(lowMouseDown);lowComponent->mouseUp(lowMouseUp);
  if(!lowButton->getToggleState()){std::cerr<<"Single click failed to select compressor band\n";return 34;}
+ std::cout<<"Compressor band click verified\n";
  auto* threshold=dynamic_cast<juce::RangedAudioParameter*>(compressorParameters.getUnchecked(6));auto* thresholdControl=named(*panel,"THRESHOLD");
  auto* thresholdKnob=dynamic_cast<ml::RotaryParameterControl*>(thresholdControl);
  if(!threshold||!thresholdKnob)return 56;
@@ -122,6 +127,7 @@ int main(int argc,char** argv){
  thresholdKnob->mouseDrag(mouse(*thresholdKnob,juce::ModifierKeys::leftButtonModifier,{knobPoint.x,knobPoint.y-24.f}));
  thresholdKnob->mouseUp(mouse(*thresholdKnob,juce::ModifierKeys{},knobPoint));
  if(std::abs(threshold->getValue()-beforeAutomation)<.001f){std::cerr<<"Compressor knob gesture did not update its host parameter\n";return 58;}
+ std::cout<<"Compressor knob automation verified\n";
  const auto enabledBeforeDoubleClick=lowEnable->getValue();
  const auto doubleClick=mouse(*lowButton,juce::ModifierKeys::leftButtonModifier,lowButton->getLocalBounds().toFloat().getCentre());
  lowComponent->mouseDoubleClick(doubleClick);
