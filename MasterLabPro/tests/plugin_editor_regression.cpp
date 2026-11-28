@@ -124,7 +124,9 @@ int main(int argc,char** argv){
  auto* thresholdKnob=dynamic_cast<ml::RotaryParameterControl*>(thresholdControl);
  std::cout<<"Threshold control lookup: "<<(threshold&&thresholdKnob?"found":"missing")<<"\n";
  if(!threshold||!thresholdKnob)return 56;
- const auto thresholdNeutral=threshold->convertTo0to1(0.f);threshold->setValue(.65f);
+ // Compressor parameters are exposed to JUCE as normalized 0..1 lanes; 0 dB
+ // is the maximum (normalized 1) for the -60..0 dB threshold range.
+ constexpr float thresholdNeutral=1.f;threshold->setValue(.65f);
  std::cout<<"Threshold set for reset check: "<<threshold->getValue()<<"\n";
  const auto knobPoint=thresholdKnob->getLocalBounds().toFloat().getCentre();
  thresholdKnob->mouseDown(mouse(*thresholdKnob,juce::ModifierKeys::rightButtonModifier,knobPoint));
