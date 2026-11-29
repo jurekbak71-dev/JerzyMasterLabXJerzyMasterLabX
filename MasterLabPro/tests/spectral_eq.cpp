@@ -7,13 +7,13 @@
 #include <string>
 
 namespace {
-constexpr uint32_t frequencyId=1,gainId=2,qId=3,modeId=49,dynamicAmountId=50,thresholdId=51;
+constexpr uint32_t frequencyId=1,gainId=2,qId=3,modeId=49;
 
 bool set(const MlpModuleApi& api,MlpInstance* instance,uint32_t id,double value){
  return api.set_parameter(instance,id,value)==MLP_OK;
 }
 
-double ratioAt(const MlpModuleApi& api,MlpInstance* instance,double hz,bool antiPhase){
+double ratioAt(const MlpModuleApi& api,MlpInstance* instance,double hz,bool antiPhase,double amplitude=.1){
  constexpr uint32_t blockSize=128;
  std::array<float,blockSize> left{},right{};
  float* audio[]{left.data(),right.data()};
@@ -22,7 +22,7 @@ double ratioAt(const MlpModuleApi& api,MlpInstance* instance,double hz,bool anti
  for(int block=0;block<120;++block){
   for(uint32_t i=0;i<blockSize;++i){
    const double phase=2*std::numbers::pi*hz*double(block*blockSize+i)/48000.;
-   const float sample=float(.1*std::sin(phase));left[i]=sample;right[i]=antiPhase?-sample:sample;
+   const float sample=float(amplitude*std::sin(phase));left[i]=sample;right[i]=antiPhase?-sample:sample;
   }
   const auto original=left;
   if(api.process(instance,&context)!=MLP_OK)return -1;
@@ -42,7 +42,7 @@ int main(int argc,char** argv){
  }
  auto* instance=library.create(error);if(!instance){std::cerr<<error<<'\n';return 3;}
  const auto& api=*library.api();const auto* descriptor=api.get_descriptor();
- if(std::string(descriptor->name)!="Spectral EQ"||descriptor->parameter_count!=53||
+ if(std::string(descriptor->name)!="Spectral EQ"||descriptor->parameter_count!=49||
     api.prepare(instance,48000,128,2)!=MLP_OK)return 4;
  for(uint32_t band=0;band<16;++band){
   const auto* p=descriptor->parameters+band*3;
@@ -63,15 +63,16 @@ int main(int argc,char** argv){
  if(!set(api,instance,modeId,2))return 13;
  api.reset(instance);const double sideGain=ratioAt(api,instance,1000,true);
  if(!std::isfinite(sideGain)||sideGain<1.9||sideGain>2.1){std::cerr<<"Side mode did not process anti-phase material: "<<sideGain<<'\n';return 14;}
- if(!set(api,instance,modeId,0)||!set(api,instance,dynamicAmountId,100)||!set(api,instance,thresholdId,-30))return 15;
- api.reset(instance);const double dynamicGain=ratioAt(api,instance,1000,false);
- if(!std::isfinite(dynamicGain)||dynamicGain<1.2||dynamicGain>1.6){double actualAmount=0,actualThreshold=0;api.get_parameter(instance,dynamicAmountId,&actualAmount);api.get_parameter(instance,thresholdId,&actualThreshold);std::cerr<<"Dynamic gain did not respond to the detector: "<<dynamicGain<<" amount="<<actualAmount<<" threshold="<<actualThreshold<<'\n';return 16;}
+ if(!set(api,instance,modeId,0))return 15;
+ api.reset(instance);const double quietGain=ratioAt(api,instance,1000,false,.01);
+ api.reset(instance);const double loudGain=ratioAt(api,instance,1000,false,.5);
+ if(!std::isfinite(quietGain)||!std::isfinite(loudGain)||std::abs(quietGain-loudGain)>.02){std::cerr<<"Static Spectral EQ changed gain with signal level: quiet="<<quietGain<<" loud="<<loudGain<<'\n';return 16;}
  uint32_t bytes=0,written=0;if(api.state_size(instance,&bytes)!=MLP_OK)return 17;
  std::array<uint8_t,512> state{};if(bytes>state.size()||api.save_state(instance,state.data(),uint32_t(state.size()),&written)!=MLP_OK||written!=bytes)return 18;
  if(!set(api,instance,gainId,-12)||api.load_state(instance,state.data(),written)!=MLP_OK)return 19;
  double restored=0;if(api.get_parameter(instance,gainId,&restored)!=MLP_OK||std::abs(restored-6)>1e-6)return 20;
  if(api.load_state(instance,state.data(),written-1)==MLP_OK)return 21;
  library.destroy(instance);if(!library.close())return 22;
- std::cout<<"PASS 16-band Spectral EQ, neutral response, bell gain, Mid/Side modes, dynamic gain and state validation\n";
+ std::cout<<"PASS static 16-band Spectral EQ, neutral response, bell gain, Mid/Side modes, level independence and state validation\n";
  return 0;
 }

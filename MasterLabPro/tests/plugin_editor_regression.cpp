@@ -308,7 +308,7 @@ int main(int argc,char** argv){
  std::cout<<"Creating Spectral EQ fixture processor\n";
  auto spectral=create();spectral->prepareToPlay(48000,256);
  state.modules[0].typeHi=MLP_SPECTRAL_EQ_TYPE_HI;state.modules[0].typeLo=MLP_SPECTRAL_EQ_TYPE_LO;
- state.modules[0].parameters={{2,6},{49,0},{50,0}};
+ state.modules[0].parameters={{2,6},{49,0}};
  if(!ml::RackStateCodec::encode(state,bytes))return 68;
  spectral->setStateInformation(bytes.data(),int(bytes.size()));editor.reset(spectral->createEditor());
  tiles=find<ml::RackTiles>(*editor);if(!tiles)return 69;
@@ -323,7 +323,7 @@ int main(int argc,char** argv){
  auto* focus=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Module Focus"));if(!focus||eqPanel->getHeight()<500)return 81;
  click(*focus);if(eqPanel->getHeight()>=500)return 82;click(*focus);if(eqPanel->getHeight()<500)return 83;
  auto* mode=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Channel Mode"));if(!mode)return 73;
- const auto eqParameters=spectral->getParameters();if(eqParameters.size()<MLP_SPECTRAL_EQ_RELEASE_PARAMETER)return 74;
+ const auto eqParameters=spectral->getParameters();if(eqParameters.size()<MLP_SPECTRAL_EQ_PARAMETER_COUNT)return 74;
  auto* hostMode=eqParameters.getUnchecked(MLP_SPECTRAL_EQ_MODE_PARAMETER-1);const auto modeBefore=hostMode->getValue();click(*mode);
  if(hostMode->getValue()==modeBefore)return 75;
  auto* bandOne=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Band 01"));if(!bandOne)return 76;click(*bandOne);
@@ -333,7 +333,13 @@ int main(int argc,char** argv){
  gainControl->mouseDrag(mouse(*gainControl,juce::ModifierKeys::leftButtonModifier,{gainPoint.x,gainPoint.y-22.f}));
  gainControl->mouseUp(mouse(*gainControl,juce::ModifierKeys{},gainPoint));
  if(std::abs(hostGain->getValue()-gainBefore)<.001f){std::cerr<<"Spectral EQ band control failed to update host parameter\n";return 78;}
- if(!named(*eqPanel,"Dynamic Amount")||!named(*eqPanel,"Dynamic Threshold")||!named(*eqPanel,"Dynamic Attack")||!named(*eqPanel,"Dynamic Release"))return 79;
+ if(named(*eqPanel,"Dynamic Amount")||named(*eqPanel,"Dynamic Threshold")||named(*eqPanel,"Dynamic Attack")||named(*eqPanel,"Dynamic Release"))return 79;
+ juce::AudioBuffer<float> eqAudio(2,256);juce::MidiBuffer eqMidi;
+ for(int block=0;block<48;++block){
+  for(int i=0;i<eqAudio.getNumSamples();++i){const float sample=.3f*std::sin(float(2.*std::numbers::pi*1000.*double(block*eqAudio.getNumSamples()+i)/48000.));eqAudio.setSample(0,i,sample);eqAudio.setSample(1,i,sample);}
+  spectral->processBlock(eqAudio,eqMidi);juce::Timer::callPendingTimersSynchronously();
+ }
+ juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();
  if(!saveSnapshot(*editor,"spectral-eq-module-focus.png"))return 80;
  editor.reset();spectral->releaseResources();
  std::cout<<"PASS Spectral EQ GUI controls, parameter gestures and render\n";
