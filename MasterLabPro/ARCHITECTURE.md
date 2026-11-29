@@ -18,6 +18,10 @@ native library until every instance has been destroyed. Instances are prepared b
 The control thread publishes a fixed-size snapshot through an SPSC queue. The callback never owns or
 destroys a library or instance.
 
+All sampled module visualizer traces pass through the shared `makeContinuousTrace` paint helper. It
+uses Catmull-Rom interpolation with rounded stroke joins and caps for spectrum, response, oscilloscope,
+and gain-reduction lines. Smoothing is display-only and never modifies measured samples or DSP state.
+
 ```text
 GUI/controller -> ModuleRackHost -> prepared GraphSnapshot -> bounded SPSC
                                                         -> ModularGraph -> DSP modules
