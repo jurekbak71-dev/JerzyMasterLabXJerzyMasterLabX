@@ -1,4 +1,5 @@
 #pragma once
+#include "ContinuousTrace.h"
 #include "MeasurementModel.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <vector>
@@ -72,7 +73,7 @@ public:void setTraces(std::array<std::vector<SpectrumBin>,3> measured,float maxH
     const auto point=juce::Point<float>{r.getX()+r.getWidth()*frequencyX(b.hz,nyquist),r.getY()+r.getHeight()*dbY(b.db)};
     if(first){path.startNewSubPath(point);first=false;}else path.lineTo(point);
    }
-   if(!first){any=true;g.strokePath(path,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));}
+   if(!first){any=true;strokeContinuousTrace(g,path,1.8f);}
   }
   if(!any){g.setColour(label);g.drawText("NO SIGNAL",r.toNearestInt(),juce::Justification::centred);}
  }

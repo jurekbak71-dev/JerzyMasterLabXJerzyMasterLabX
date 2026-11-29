@@ -372,28 +372,24 @@ int main(int argc,char** argv){
  tiles=find<ml::RackTiles>(*editor);if(!tiles)return 95;
  tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
  auto* dynamicPanel=named(*editor,"Dynamic EQ Panel");if(!dynamicPanel||dynamicPanel->getHeight()<500)return 96;
- for(int band=1;band<=8;++band){const auto name=juce::String("Dynamic EQ Band ")+juce::String(band).paddedLeft('0',2);auto* button=named(*dynamicPanel,name);if(!button||button->getWidth()<35||button->getHeight()<20||!dynamicPanel->getLocalBounds().contains(button->getBounds())){std::cerr<<"Dynamic EQ band selector missing or clipped: "<<name<<'\n';return 97;}}
- auto* bandTwo=dynamic_cast<juce::Button*>(named(*dynamicPanel,"Dynamic EQ Band 02"));if(!bandTwo)return 98;
- click(*bandTwo);if(!bandTwo->getToggleState())return 99;
- auto* bandTwoLed=dynamic_cast<ml::StudioButton*>(bandTwo);if(!bandTwoLed||bandTwoLed->indicatorColour()!=juce::Colours::red)return 105;
+ auto* bandSelector=dynamic_cast<juce::ComboBox*>(named(*dynamicPanel,"Dynamic EQ Band Selector"));if(!bandSelector||bandSelector->getNumItems()!=8||bandSelector->getWidth()<130)return 97;
+ auto* bandTwoEnableButton=dynamic_cast<ml::StudioButton*>(named(*dynamicPanel,"Dynamic EQ Band Active"));if(!bandTwoEnableButton)return 98;
+ bandSelector->setSelectedId(2,juce::sendNotificationSync);
+ if(bandTwoEnableButton->indicatorColour()!=juce::Colours::red)return 99;
  auto* bandTwoEnable=dynamic->getParameters().getUnchecked(15);if(!bandTwoEnable||bandTwoEnable->getValue()>.01f)return 100;
- const auto dynamicDoubleClick=mouse(*bandTwo,juce::ModifierKeys{},bandTwo->getLocalBounds().toFloat().getCentre());bandTwo->mouseDoubleClick(dynamicDoubleClick);
- if(bandTwoEnable->getValue()<.99f||bandTwoLed->indicatorColour()!=juce::Colours::limegreen)return 101;
- juce::Timer::callPendingTimersSynchronously();
- auto* frequency=dynamic_cast<ml::RotaryParameterControl*>(named(*dynamicPanel,"Dynamic EQ Band 02 Frequency"));
- if(!frequency)return 102;
- auto* frequencyHost=dynamic->getParameters().getUnchecked(8);const auto frequencyBefore=frequencyHost->getValue();const auto frequencyPoint=frequency->getLocalBounds().toFloat().getCentre();
- frequency->mouseDown(mouse(*frequency,juce::ModifierKeys::leftButtonModifier,frequencyPoint));
- frequency->mouseDrag(mouse(*frequency,juce::ModifierKeys::leftButtonModifier,{frequencyPoint.x,frequencyPoint.y-20.f}));
- frequency->mouseUp(mouse(*frequency,juce::ModifierKeys{},frequencyPoint));
+ click(*bandTwoEnableButton);if(bandTwoEnable->getValue()<.99f||bandTwoEnableButton->indicatorColour()!=juce::Colours::limegreen)return 101;
+ auto* frequency=dynamic_cast<juce::Slider*>(named(*dynamicPanel,"Dynamic EQ Band 02 Frequency"));
+ if(!frequency||frequency->getSliderStyle()!=juce::Slider::LinearHorizontal||!dynamicPanel->getLocalBounds().contains(frequency->getBounds()))return 102;
+ auto* frequencyHost=dynamic->getParameters().getUnchecked(8);const auto frequencyBefore=frequencyHost->getValue();
+ frequency->setValue(.65,juce::sendNotificationSync);
  if(std::abs(frequencyHost->getValue()-frequencyBefore)<.001f){std::cerr<<"Dynamic EQ frequency control did not update host automation\n";return 103;}
  frequencyHost->setValueNotifyingHost(float(std::log(800./20.)/std::log(1000.)));
  juce::AudioBuffer<float> dynamicAudio(2,256);juce::MidiBuffer dynamicMidi;
  double dynamicInputEnergy=0.,dynamicOutputEnergy=0.;for(int block=0;block<48;++block){for(int i=0;i<dynamicAudio.getNumSamples();++i){const float sample=.25f*std::sin(float(2.*std::numbers::pi*800.*double(block*dynamicAudio.getNumSamples()+i)/48000.));dynamicAudio.setSample(0,i,sample);dynamicAudio.setSample(1,i,sample);}dynamic->processBlock(dynamicAudio,dynamicMidi);if(block>=16)for(int i=0;i<dynamicAudio.getNumSamples();++i){const float reference=.25f*std::sin(float(2.*std::numbers::pi*800.*double(block*dynamicAudio.getNumSamples()+i)/48000.));dynamicInputEnergy+=double(reference)*reference;dynamicOutputEnergy+=double(dynamicAudio.getSample(0,i))*dynamicAudio.getSample(0,i);}juce::Timer::callPendingTimersSynchronously();}
  if(std::sqrt(dynamicOutputEnergy/dynamicInputEnergy)>.9){std::cerr<<"Dynamic EQ host automation did not produce the expected audible center-frequency reduction\n";return 106;}
  juce::Thread::sleep(120);for(int block=0;block<16;++block){for(int i=0;i<dynamicAudio.getNumSamples();++i){const float sample=.25f*std::sin(float(2.*std::numbers::pi*800.*double(block*dynamicAudio.getNumSamples()+i)/48000.));dynamicAudio.setSample(0,i,sample);dynamicAudio.setSample(1,i,sample);}dynamic->processBlock(dynamicAudio,dynamicMidi);juce::Timer::callPendingTimersSynchronously();}juce::Thread::sleep(50);juce::Timer::callPendingTimersSynchronously();
- auto* dynamicSpectrumStatus=dynamic_cast<juce::Label*>(named(*dynamicPanel,"Dynamic EQ Spectrum Status"));if(!dynamicSpectrumStatus||!dynamicSpectrumStatus->getText().startsWith("SPECTRUM LIVE")){std::cerr<<"Dynamic EQ analyzer did not receive live module input/output frames\n";return 107;}
+ auto* actionReadout=named(*dynamicPanel,"Dynamic EQ Band 02 Action Readout");if(!actionReadout)return 107;
  if(!saveSnapshot(*editor,"dynamic-eq-module-focus.png"))return 104;
  editor.reset();dynamic->releaseResources();
- std::cout<<"PASS Dynamic EQ eight-band GUI, enable gesture, automation and render\n";
+ std::cout<<"PASS Dynamic EQ eight-band response GUI, selected-band controls, automation, audio reduction and render\n";
 }

@@ -9,6 +9,7 @@
 #include "AnalysisHistory.h"
 #include "StudioControls.h"
 #include "SpectralDisplay.h"
+#include "ContinuousTrace.h"
 #include "../sdk/CompressorCurve.h"
 #include "../sdk/StereoArchitectSettings.h"
 #include "../sdk/masterlabpro_spectral_eq.h"
@@ -358,7 +359,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     const auto point=transferPoint(in,in+peakDb(std::lerp(1.f,std::pow(10.f,-gr/20),mix)));
     if(i==0)curve.startNewSubPath(point);else curve.lineTo(point);
    }
-   g.setColour(juce::Colour(colour));g.strokePath(curve,juce::PathStrokeType(2));
+   g.setColour(juce::Colour(colour));strokeContinuousTrace(g,curve,2.f);
    const auto marker=transferPoint(threshold,threshold);
    g.drawEllipse(juce::Rectangle<float>(9,9).withCentre(marker),1.5f);
    const auto& recent=history[displayBank][(position+299)%300];
@@ -380,7 +381,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    if(haveSpectrum){
     for(int stream=0;stream<2;++stream){juce::Path line;const auto& spectrum=moduleHistory.spectra[size_t(stream)];
      for(int x=0;x<400;++x){const double hz=20.*std::pow(hi/20.,double(x)/399.);const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const auto point=juce::Point<float>(a.getX()+a.getWidth()*float(x)/399.f,yFor(spectrum[bin]));if(x==0)line.startNewSubPath(point);else line.lineTo(point);}
-     g.setColour(juce::Colour(colours[stream]));g.strokePath(line,juce::PathStrokeType(stream==0?1.3f:1.8f));
+     g.setColour(juce::Colour(colours[stream]));strokeContinuousTrace(g,line,stream==0?1.3f:1.8f);
     }
    }else{g.setColour(juce::Colour(0xffaab9c2));g.setFont(10.f);g.drawFittedText("WAITING FOR MODULE AUDIO",a.toNearestInt(),juce::Justification::centred,1);}
    for(double f:{lowMid,midHigh}){const auto x=xFor(f);g.setColour(juce::Colour(0xffe6cb68));g.drawVerticalLine(int(x),a.getY(),a.getBottom());g.setFont(8.f);g.drawText(juce::String(f,0)+" Hz",int(x)-26,a.getY(),54,12,juce::Justification::centred);}
@@ -392,12 +393,12 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    auto waveArea=a.withHeight(a.getHeight()*72/100);auto grArea=a.withY(waveArea.getBottom()+3).withHeight(a.getBottom()-waveArea.getBottom()-3);
    for(float level:{-.75f,-.5f,-.25f,.25f,.5f,.75f})g.drawHorizontalLine(int(waveArea.getCentreY()-level*waveArea.getHeight()*.5f),waveArea.getX(),waveArea.getRight());
    const auto sampleCount=juce::jlimit<size_t>(8,waveBefore.size(),size_t(std::max(1.,analyzerRate)*windowSeconds/1000.));
-   if(haveWave){for(int stream=0;stream<2;++stream){juce::Path line;const auto& wave=stream==0?waveBefore:waveAfter;for(size_t i=0;i<sampleCount;++i){const size_t src=wave.size()-sampleCount+i;auto point=juce::Point<float>(waveArea.getX()+waveArea.getWidth()*float(i)/float(sampleCount-1),waveArea.getCentreY()-juce::jlimit(-verticalRange,verticalRange,wave[src])*waveArea.getHeight()/(2.f*verticalRange));if(i==0)line.startNewSubPath(point);else line.lineTo(point);}g.setColour(juce::Colour(colours[stream]).withAlpha(.92f));g.strokePath(line,juce::PathStrokeType(stream==0?1.4f:2.f));}}
+   if(haveWave){for(int stream=0;stream<2;++stream){juce::Path line;const auto& wave=stream==0?waveBefore:waveAfter;for(size_t i=0;i<sampleCount;++i){const size_t src=wave.size()-sampleCount+i;auto point=juce::Point<float>(waveArea.getX()+waveArea.getWidth()*float(i)/float(sampleCount-1),waveArea.getCentreY()-juce::jlimit(-verticalRange,verticalRange,wave[src])*waveArea.getHeight()/(2.f*verticalRange));if(i==0)line.startNewSubPath(point);else line.lineTo(point);}g.setColour(juce::Colour(colours[stream]).withAlpha(.92f));strokeContinuousTrace(g,line,stream==0?1.4f:2.f);}}
    else{g.setColour(juce::Colour(0xffaab9c2));g.setFont(10.f);g.drawFittedText("WAITING FOR MODULE AUDIO",waveArea.toNearestInt(),juce::Justification::centred,1);}
    g.setColour(juce::Colour(0xffc3d0d6));g.setFont(8.f);g.drawText("WAVEFORM  "+juce::String(windowSeconds,0)+" ms  /  ±"+juce::String(verticalRange,1),waveArea.getX()+3,panel.getY()+23,140,12,juce::Justification::left);
    const auto displayBank=std::min<size_t>(bank,3);juce::Path gr;const size_t count=history[displayBank].size();bool first=true;
    for(size_t i=0;i<count;++i){const auto& sample=history[displayBank][(position+300-count+i)%300];auto pt=juce::Point<float>(grArea.getX()+grArea.getWidth()*float(i)/float(std::max<size_t>(1,count-1)),grArea.getBottom()-grArea.getHeight()*juce::jlimit(0.f,1.f,sample.reduction/24.f));if(first){gr.startNewSubPath(pt);first=false;}else gr.lineTo(pt);}
-   g.setColour(juce::Colour(colours[2]));g.strokePath(gr,juce::PathStrokeType(1.6f));g.setColour(juce::Colour(0xffc3d0d6));g.drawText("GAIN REDUCTION dB  /  10 s history",grArea.getX()+3,grArea.getY(),180,10,juce::Justification::left);
+   g.setColour(juce::Colour(colours[2]));strokeContinuousTrace(g,gr,1.6f);g.setColour(juce::Colour(0xffc3d0d6));g.drawText("GAIN REDUCTION dB  /  10 s history",grArea.getX()+3,grArea.getY(),180,10,juce::Justification::left);
   }
   juce::Colour accent()const {
    return bandAccent(bandIds[bank]);
@@ -532,7 +533,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    drawLiveSpectrum(g,graph);
    juce::Path response;constexpr int samples=256;
    for(int i=0;i<samples;++i){const float fraction=float(i)/float(samples-1),hz=20.f*std::pow(1000.f,fraction);double db=0.;for(size_t band=0;band<bands.size();++band)db+=bandDb(band,hz);const auto point=juce::Point<float>(xAt(graph,hz),yAt(graph,float(std::clamp(db,-18.,18.))));if(i==0)response.startNewSubPath(point);else response.lineTo(point);}
-   g.setColour(juce::Colour(0xff58bde8));g.strokePath(response,juce::PathStrokeType(2.f));
+   g.setColour(juce::Colour(0xff58bde8));strokeContinuousTrace(g,response,2.f);
    for(size_t band=0;band<bands.size();++band){const auto frequency=physical(info.parameters[band*3]);const auto point=juce::Point<float>(xAt(graph,frequency),yAt(graph,bandGain(band)));const auto colour=bandAccent(int(band%8));g.setColour(colour.withAlpha(band==selectedBand?.32f:.15f));g.fillEllipse(juce::Rectangle<float>(band==selectedBand?18.f:12.f,band==selectedBand?18.f:12.f).withCentre(point));g.setColour(colour);g.drawEllipse(juce::Rectangle<float>(band==selectedBand?11.f:7.f,band==selectedBand?11.f:7.f).withCentre(point),band==selectedBand?2.f:1.f);}
    auto label=plot.toNearestInt().reduced(8,4).removeFromTop(14);g.setColour(juce::Colour(0xffd5e1e7));g.drawFittedText("LIVE IN / OUT SPECTRUM (dBFS)  +  EQ TARGET RESPONSE (dB)",label,juce::Justification::centredLeft,1,.7f);
   }
@@ -559,7 +560,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    std::array<juce::Path,2> paths;constexpr int points=400;
    for(int i=0;i<points;++i){const double hz=20.*std::pow(hi/20.,double(i)/(points-1));const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<paths.size();++stream){const juce::Point<float> point{x,ySpectrum(moduleHistory.spectra[stream][bin])};if(i==0)paths[stream].startNewSubPath(point);else paths[stream].lineTo(point);}}
    auto fill=paths[1];fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();g.setColour(juce::Colour(0xff73d6ac).withAlpha(.09f));g.fillPath(fill);
-   g.setColour(juce::Colour(0xffe3ad60).withAlpha(.8f));g.strokePath(paths[0],juce::PathStrokeType(1.15f));g.setColour(juce::Colour(0xff73d6ac).withAlpha(.95f));g.strokePath(paths[1],juce::PathStrokeType(1.5f));
+   g.setColour(juce::Colour(0xffe3ad60).withAlpha(.8f));strokeContinuousTrace(g,paths[0],1.15f);g.setColour(juce::Colour(0xff73d6ac).withAlpha(.95f));strokeContinuousTrace(g,paths[1],1.5f);
    g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xffe3ad60));g.drawText("IN",int(graph.getX()+5),int(graph.getY()+3),22,12,juce::Justification::left);g.setColour(juce::Colour(0xff73d6ac));g.drawText("OUT",int(graph.getX()+28),int(graph.getY()+3),30,12,juce::Justification::left);
   }
   static float physical(const EditorParam& parameter){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;return float(automationValue(d,parameter.parameter->get()));}
@@ -598,54 +599,89 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   AnalysisHistory moduleHistory;double analyzerRate=44100.;bool haveSpectrum=false;
  };
  class DynamicEqPanel final:public juce::Component,private juce::Timer {
-  class BandButton final:public StudioButton {
-  public:
-   std::function<void()> onDoubleClick;
-   void mouseDoubleClick(const juce::MouseEvent& event)override{if(onDoubleClick)onDoubleClick();else StudioButton::mouseDoubleClick(event);}
-  };
   static constexpr size_t bandCount=MLP_DYNAMIC_EQ_BAND_COUNT;
-  static constexpr std::array<float,bandCount> defaultFrequencies{150.f,2500.f,7500.f,100.f,400.f,1200.f,4500.f,11000.f};
+  static constexpr std::array<juce::uint32,bandCount> bandColours{
+   0xffe7bb6a,0xff82dfcd,0xffb6a0ff,0xfff48ea1,0xff73c9f4,0xffc6df77,0xffdf9ded,0xffffa77d};
+  class SliderLookAndFeel final:public juce::LookAndFeel_V4 {
+  public:
+   void drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,float position,float,float,
+                         juce::Slider::SliderStyle style,juce::Slider& slider)override{
+    if(style!=juce::Slider::LinearHorizontal){juce::LookAndFeel_V4::drawLinearSlider(g,x,y,width,height,position,0.f,1.f,style,slider);return;}
+    const auto bounds=juce::Rectangle<float>(float(x),float(y),float(width),float(height));
+    const float centre=bounds.getCentreY(),left=bounds.getX()+5.f,right=bounds.getRight()-5.f;
+    const auto colour=slider.findColour(juce::Slider::trackColourId);
+    g.setColour(juce::Colour(0xff28343c));g.fillRoundedRectangle(left,centre-3.f,right-left,6.f,3.f);
+    g.setColour(colour.withAlpha(slider.isEnabled()?.82f:.24f));g.fillRoundedRectangle(left,centre-2.f,juce::jmax(0.f,position-left),4.f,2.f);
+    const auto knob=juce::Rectangle<float>(16.f,16.f).withCentre({position,centre});
+    g.setColour(colour.withAlpha(.16f));g.fillEllipse(knob.expanded(5.f));
+    g.setColour(juce::Colour(0xff111920));g.fillEllipse(knob.expanded(1.5f));
+    g.setColour(slider.isEnabled()?colour:juce::Colour(0xff64717a));g.fillEllipse(knob);
+    g.setColour(juce::Colour(0xffe9f2f6).withAlpha(.9f));g.fillEllipse(knob.withSizeKeepingCentre(5.f,5.f));
+   }
+  };
+  struct SliderControl {
+   juce::Label label,readout;
+   juce::Slider slider;
+   std::unique_ptr<juce::SliderParameterAttachment> attachment;
+  };
  public:
-  DynamicEqPanel(PluginProcessor& processor,uint64_t id,PluginProcessor::EditorModuleInfo descriptor,juce::Image metal,juce::Image indicator,std::function<void()> remove,std::function<void(bool)> focus)
-   :p(processor),instance(id),info(std::move(descriptor)),cap(std::move(metal)),pointer(std::move(indicator)),onFocus(std::move(focus)){
-   setName("Dynamic EQ Panel");title.setText("DYNAMIC EQ / EIGHT BANDS",juce::dontSendNotification);title.setColour(juce::Label::textColourId,juce::Colour(0xffd2dce1));addAndMakeVisible(title);
-   focusButton.setName("Dynamic EQ Module Focus");focusButton.loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(focusButton);focusButton.onClick=[this]{setFocused(!focused);};
-   removeButton.setName("Dynamic EQ Remove");addAndMakeVisible(removeButton);removeButton.onClick=std::move(remove);
-   curveHint.setName("Dynamic EQ Spectrum Status");curveHint.setText("SPECTRUM WAITING   |   measured band correction   |   target controls below",juce::dontSendNotification);curveHint.setColour(juce::Label::textColourId,juce::Colour(0xff9fb0bb));addAndMakeVisible(curveHint);
-   for(size_t i=0;i<bands.size();++i){auto& button=bands[i];button.setButtonText(juce::String(int(i+1)).paddedLeft('0',2));button.setName("Dynamic EQ Band "+juce::String(int(i+1)).paddedLeft('0',2));button.setAccent(bandAccent(int(i)));button.setClickingTogglesState(true);button.onClick=[this,i]{selectBand(i);};button.onDoubleClick=[this,i]{selectBand(i);toggleBand(i);};button.loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(button);}
-   rebuildControls();updateBandIndicators();p.analysisSource(id,true,false);
-   startTimerHz(30);
+  DynamicEqPanel(PluginProcessor& processor,uint64_t id,PluginProcessor::EditorModuleInfo descriptor,juce::Image,juce::Image,std::function<void()> remove,std::function<void(bool)> focus)
+   :p(processor),instance(id),info(std::move(descriptor)),onFocus(std::move(focus)){
+   setName("Dynamic EQ Panel");
+   title.setText("DYNAMIC EQ",juce::dontSendNotification);title.setColour(juce::Label::textColourId,juce::Colour(0xffedf3f6));title.setFont(juce::FontOptions(22.f));addAndMakeVisible(title);
+   removeButton.setName("Dynamic EQ Remove");removeButton.onClick=std::move(remove);removeButton.loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(removeButton);
+   focusButton.setName("Dynamic EQ Module Focus");focusButton.loadSkins(p.dataRoot().getChildFile("assets"));focusButton.onClick=[this]{setFocused(!focused);};addAndMakeVisible(focusButton);
+   bandSelector.setName("Dynamic EQ Band Selector");bandSelector.setTextWhenNothingSelected("Select band");bandSelector.addItemList({"Band 1","Band 2","Band 3","Band 4","Band 5","Band 6","Band 7","Band 8"},1);bandSelector.setSelectedId(1,juce::dontSendNotification);
+   for(auto colour:{juce::ComboBox::backgroundColourId,juce::ComboBox::buttonColourId})bandSelector.setColour(colour,juce::Colour(0xff242a33));
+   bandSelector.setColour(juce::ComboBox::textColourId,juce::Colour(0xffe5edf1));bandSelector.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff313a44));addAndMakeVisible(bandSelector);
+   bandSelector.onChange=[this]{selectBand(size_t(juce::jmax(0,bandSelector.getSelectedId()-1)));};
+   bandActive.setName("Dynamic EQ Band Active");bandActive.setButtonText("BAND ACTIVE");bandActive.setClickingTogglesState(true);bandActive.setAccent(juce::Colour(0xff59c8b7));bandActive.loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(bandActive);
+   bandActive.onClick=[this]{updateBandEnabled();};
+   actionReadout.setName("Dynamic EQ Band 01 Action Readout");actionReadout.setColour(juce::Label::textColourId,juce::Colour(bandColours[0]));actionReadout.setFont(juce::FontOptions(13.f,juce::Font::bold));addAndMakeVisible(actionReadout);
+   for(size_t i=0;i<controls.size();++i){auto& c=controls[i];c.label.setColour(juce::Label::textColourId,juce::Colour(0xffacb8c5));c.label.setFont(juce::FontOptions(12.f));c.readout.setColour(juce::Label::textColourId,juce::Colour(0xffe5edf1));c.readout.setFont(juce::FontOptions(12.f));c.readout.setJustificationType(juce::Justification::centredRight);c.slider.setSliderStyle(juce::Slider::LinearHorizontal);c.slider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);c.slider.setRange(0.,1.,0.);c.slider.setLookAndFeel(&sliderLook);c.slider.setColour(juce::Slider::trackColourId,juce::Colour(bandColours[0]));c.slider.setName("Dynamic EQ Band 01 "+fieldName(uint32_t(i)));c.label.setName("Dynamic EQ Band 01 "+fieldName(uint32_t(i))+" Label");c.readout.setName("Dynamic EQ Band 01 "+fieldName(uint32_t(i))+" Value");addAndMakeVisible(c.label);addAndMakeVisible(c.slider);addAndMakeVisible(c.readout);c.slider.onValueChange=[this,i]{updateReadout(i);repaint();};}
+   selectBand(0);startTimerHz(30);
   }
-  ~DynamicEqPanel()override{stopTimer();p.analysisSource(0,false,false);}
+  ~DynamicEqPanel()override{stopTimer();if(bandAttachment)bandAttachment.reset();for(auto& c:controls){c.attachment.reset();c.slider.setLookAndFeel(nullptr);}}
   void setFocused(bool value){focused=value;focusButton.setButtonText(focused?"EXIT FOCUS":"MODULE FOCUS");focusButton.setIndicator(focused?juce::Colour(0xffe3ad60):juce::Colour(0xff59656d));if(onFocus)onFocus(focused);}
-  void acceptAnalysis(const AnalysisFrame& frame){if(!history.accept(frame))return;sampleRate=frame.sampleRate;haveSpectrum=true;curveHint.setText("SPECTRUM LIVE   |   measured band correction   |   target controls below",juce::dontSendNotification);repaint();}
   void resized()override{
-   auto area=getLocalBounds().reduced(8,5);auto header=area.removeFromTop(26);removeButton.setBounds(header.removeFromRight(100).reduced(2,1));focusButton.setBounds(header.removeFromRight(118).reduced(2,1));title.setBounds(header);
-   auto row=area.removeFromTop(27);for(size_t i=0;i<bands.size();++i){const int x=row.getX()+row.getWidth()*int(i)/int(bands.size()),right=row.getX()+row.getWidth()*int(i+1)/int(bands.size());bands[i].setBounds(x,row.getY(),right-x,row.getHeight());}
-   area.removeFromBottom(18);auto controls=area.removeFromBottom(juce::jlimit(96,154,area.getHeight()*38/100));for(size_t i=0;i<bandKnobs.size();++i){const int left=controls.getX()+controls.getWidth()*int(i)/int(bandKnobs.size()),right=controls.getX()+controls.getWidth()*int(i+1)/int(bandKnobs.size());bandKnobs[i]->setBounds(left,controls.getY(),right-left-3,controls.getHeight());}plot=area.reduced(2,2).toFloat();curveHint.setBounds(getLocalBounds().removeFromBottom(18).reduced(10,0));
+   auto area=getLocalBounds().reduced(14,9);auto header=area.removeFromTop(36);removeButton.setBounds(header.removeFromRight(96).reduced(2,1));focusButton.setBounds(header.removeFromRight(116).reduced(2,1));title.setBounds(header);
+   auto right=area.removeFromRight(juce::jlimit(330,430,area.getWidth()*30/100));area.removeFromRight(14);plot=area.reduced(0,0).toFloat();rightPanel=right.toFloat();
+   auto controlArea=right.reduced(16,15);auto bandRow=controlArea.removeFromTop(38);bandSelector.setBounds(bandRow.removeFromLeft(bandRow.getWidth()*55/100).reduced(1,3));bandActive.setBounds(bandRow.reduced(4,3));
+   controlArea.removeFromTop(18);
+   const int rowHeight=controlArea.getHeight()/int(controls.size());
+   for(size_t i=0;i<controls.size();++i){auto row=controlArea.removeFromTop(rowHeight).reduced(0,2);auto top=row.removeFromTop(19);controls[i].label.setBounds(top.removeFromLeft(row.getWidth()*58/100));controls[i].readout.setBounds(top);controls[i].slider.setBounds(row.reduced(2,0));}
+   auto actionBounds=plot.toNearestInt().reduced(20,16).removeFromTop(23);actionReadout.setBounds(actionBounds.removeFromRight(285));
   }
   void paint(juce::Graphics& g)override{
-   displayFrame(g,plot);auto graph=plot.reduced(43,17).withTrimmedBottom(15);if(graph.getWidth()<10||graph.getHeight()<10)return;
-   const auto ySpectrum=[&](float db){return graph.getBottom()-graph.getHeight()*juce::jlimit(0.f,1.f,(db+96.f)/96.f);};
-   for(int db=-96;db<=0;db+=24){const float y=ySpectrum(float(db));g.setColour(db==0?juce::Colour(0xff657985):juce::Colour(0xff263844));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(8.f));g.drawFittedText(juce::String(db),juce::Rectangle<int>(int(plot.getX()+1),int(y)-5,34,10),juce::Justification::centredRight,1,.7f);}
-   constexpr std::array<float,10> ticks{20,50,100,200,500,1000,2000,5000,10000,20000};for(float hz:ticks){const float x=xAt(graph,hz);g.setColour(juce::Colour(0xff243642));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xff9aabb5));g.drawFittedText(hz>=1000?juce::String(hz/1000,0)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+2),40,12),juce::Justification::centred,1,.7f);}
-   if(haveSpectrum){const double rate=std::max(8000.,sampleRate),hi=std::min(20000.,rate*.5);std::array<juce::Path,2> paths;constexpr int points=400;for(int i=0;i<points;++i){const double hz=20.*std::pow(hi/20.,double(i)/(points-1));const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<2;++stream){const juce::Point<float> point{x,ySpectrum(history.spectra[stream][bin])};if(i==0)paths[stream].startNewSubPath(point);else paths[stream].lineTo(point);}}auto fill=paths[1];fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();g.setColour(juce::Colour(0xff73d6ac).withAlpha(.08f));g.fillPath(fill);g.setColour(juce::Colour(0xff58bde8).withAlpha(.9f));g.strokePath(paths[0],juce::PathStrokeType(1.25f));g.setColour(juce::Colour(0xff73d6ac).withAlpha(.95f));g.strokePath(paths[1],juce::PathStrokeType(1.5f));}
-   else{g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(11.f));g.drawFittedText("WAITING FOR DYNAMIC EQ AUDIO",graph.toNearestInt(),juce::Justification::centred,1);}
-   const auto zeroY=graph.getBottom()-graph.getHeight()*.5f;juce::Path action;for(size_t band=0;band<bandCount;++band){const float hz=physical(info.parameters[band*8]),db=p.dynamicEqActivity(instance,uint32_t(band));const auto point=juce::Point<float>(xAt(graph,hz),zeroY-db*graph.getHeight()/48.f);if(band==0)action.startNewSubPath(point);else action.lineTo(point);const auto color=bandAccent(int(band));g.setColour(color.withAlpha(band==selectedBand?.3f:.16f));g.fillEllipse(juce::Rectangle<float>(band==selectedBand?17.f:12.f,band==selectedBand?17.f:12.f).withCentre(point));g.setColour(color);g.drawEllipse(juce::Rectangle<float>(band==selectedBand?10.f:7.f,band==selectedBand?10.f:7.f).withCentre(point),band==selectedBand?2.f:1.f);}
-   g.setColour(juce::Colour(0xffe3ad60));g.strokePath(action,juce::PathStrokeType(1.5f));auto label=plot.toNearestInt().reduced(8,4).removeFromTop(14);g.setColour(juce::Colour(0xffd5e1e7));g.setFont(juce::FontOptions(9.f,juce::Font::bold));const float correction=p.dynamicEqActivity(instance,uint32_t(selectedBand));g.drawFittedText("IN / OUT  |  LIVE DYNAMIC ACTION  |  BAND "+juce::String(int(selectedBand+1))+"  "+juce::String(correction,2)+" dB",label,juce::Justification::centredLeft,1,.7f);
-   g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xff58bde8));g.drawText("IN",int(graph.getX()+4),int(graph.getY()+3),18,10,juce::Justification::left);g.setColour(juce::Colour(0xff73d6ac));g.drawText("OUT",int(graph.getX()+23),int(graph.getY()+3),25,10,juce::Justification::left);
+   g.fillAll(juce::Colour(0xff101319));g.setColour(juce::Colour(0xff1a1e27));g.fillRoundedRectangle(plot,18.f);g.fillRoundedRectangle(rightPanel,18.f);
+   auto graph=plot.reduced(30,54).withTrimmedBottom(86);if(graph.getWidth()<80||graph.getHeight()<80)return;
+   constexpr float spanDb=12.f;auto yAt=[&](float db){return graph.getCentreY()-juce::jlimit(-spanDb,spanDb,db)*graph.getHeight()/(2.f*spanDb);};
+   const double rate=std::clamp(p.getSampleRate(),8000.,768000.),nyquist=std::min(20000.,rate*.5);
+   const auto xAt=[&](double hz){return graph.getX()+graph.getWidth()*float(std::log(std::clamp(hz,20.,nyquist)/20.)/std::log(nyquist/20.));};
+   for(int db=-12;db<=12;db+=6){const float y=yAt(float(db));g.setColour(db==0?juce::Colour(0xff8793a0).withAlpha(.55f):juce::Colour(0xff8793a0).withAlpha(.20f));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());g.setColour(juce::Colour(0xffb2bdc8));g.setFont(juce::FontOptions(10.f));g.drawFittedText(juce::String(db),juce::Rectangle<int>(int(plot.getX()+5),int(y)-7,23,14),juce::Justification::centredRight,1);}
+   constexpr std::array<double,10> ticks{20,50,100,200,500,1000,2000,5000,10000,20000};for(double hz:ticks)if(hz<=nyquist){const float x=xAt(hz);g.setColour(juce::Colour(0xff8793a0).withAlpha(.14f));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xffb2bdc8));g.setFont(juce::FontOptions(10.f));g.drawFittedText(hz>=1000?juce::String(hz/1000.,hz>=10000?0:1)+" kHz":juce::String(int(hz))+" Hz",juce::Rectangle<int>(int(x)-28,int(graph.getBottom()+5),56,15),juce::Justification::centred,1);}
+   g.setColour(juce::Colour(0xffabb6c3));g.setFont(juce::FontOptions(13.f));g.drawText("LIVE FILTER RESPONSE   /   GOLD: SELECTED BAND",int(plot.getX()+20),int(plot.getY()+14),int(plot.getWidth()-40),22,juce::Justification::left);
+   juce::Path aggregate;std::array<juce::Path,bandCount> individual;constexpr int points=320;
+   for(int point=0;point<points;++point){const double hz=20.*std::pow(nyquist/20.,double(point)/double(points-1));double totalDb=0.;
+    for(size_t band=0;band<bandCount;++band){const uint32_t first=uint32_t(band*8);const bool enabled=physical(info.parameters[first+7])>.5f;const double frequency=physical(info.parameters[first]),q=physical(info.parameters[first+2]),staticGain=enabled?physical(info.parameters[first+1]):0.;const double gain=std::clamp(staticGain+double(liveAction[band]),-24.,24.);const auto coefficients=mlp::spectral_eq::design(rate,frequency,gain,q,MLP_SPECTRAL_EQ_BELL,false);const double db=20.*std::log10(std::max(1.e-9,mlp::spectral_eq::magnitude(coefficients,rate,hz)));totalDb+=db;const auto location=juce::Point<float>(xAt(hz),yAt(float(db)));if(point==0)individual[band].startNewSubPath(location);else individual[band].lineTo(location);}
+    const auto location=juce::Point<float>(xAt(hz),yAt(float(totalDb)));if(point==0)aggregate.startNewSubPath(location);else aggregate.lineTo(location);
+   }
+   g.setColour(juce::Colour(0xff63d6c0));strokeContinuousTrace(g,aggregate,2.2f);
+   for(size_t band=0;band<bandCount;++band){const bool selected=band==selectedBand;const bool enabled=physical(info.parameters[band*8+7])>.5f;const auto colour=selected?juce::Colour(0xffe7bb6a):juce::Colour(bandColours[band]);g.setColour(colour.withAlpha(selected?1.f:enabled?.74f:.27f));strokeContinuousTrace(g,individual[band],selected?2.f:1.2f);}
+   auto legend=plot.toNearestInt().reduced(18,10);legend.removeFromTop(legend.getHeight()-48);for(size_t band=0;band<bandCount;++band){const int col=int(band%4),row=int(band/4);const auto cell=juce::Rectangle<int>(legend.getX()+col*legend.getWidth()/4,legend.getY()+row*22,legend.getWidth()/4,20);const auto color=juce::Colour(bandColours[band]);g.setColour(color);g.fillEllipse(float(cell.getX()+2),float(cell.getY()+7),6.f,6.f);g.setColour(color.withAlpha(.9f));g.setFont(juce::FontOptions(10.f));g.drawFittedText("BAND "+juce::String(int(band+1))+"  "+juce::String(liveAction[band],1)+" dB dynamic",cell.withTrimmedLeft(12),juce::Justification::centredLeft,1,.7f);}
+   g.setColour(juce::Colour(0xffaeb9c4));g.setFont(juce::FontOptions(10.f));g.drawText("NYQUIST  "+juce::String(nyquist,0)+" Hz",int(graph.getRight()-140),int(graph.getBottom()+21),140,14,juce::Justification::right);
   }
  private:
+  static juce::String fieldName(uint32_t index){static constexpr const char* names[]{"Frequency","Static Gain","Q","Threshold","Dynamic Range","Attack","Release"};return names[std::min(index,6u)];}
   static float physical(const PluginProcessor::EditorParameterInfo& parameter){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;return float(automationValue(d,parameter.parameter->get()));}
-  static void adjust(const PluginProcessor::EditorParameterInfo& parameter,double value){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;parameter.parameter->setValueNotifyingHost(float(PluginProcessor::normalize(d,value)));}
-  static float xAt(juce::Rectangle<float> graph,float hz){return graph.getX()+graph.getWidth()*std::log(std::clamp(hz,20.f,20000.f)/20.f)/std::log(1000.f);}
-  std::unique_ptr<RotaryParameterControl> makeControl(uint32_t index){const auto parameter=info.parameters[selectedBand*8+index];const auto field=parameter.name.startsWith("Band ")?juce::String("Frequency"):parameter.name;const auto bandNumber=juce::String(int(selectedBand+1)).paddedLeft('0',2),band="BAND "+bandNumber;auto control=std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,bandAccent(int(selectedBand)),band+" / "+field,[parameter](float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.step=parameter.step;d.flags=parameter.flags;const auto value=automationValue(d,normalized);const int decimals=parameter.unit=="Hz"?0:1;return juce::String(value,decimals)+(parameter.unit.isEmpty()?juce::String():" "+parameter.unit);});control->setName("Dynamic EQ Band "+bandNumber+" "+field);return control;}
-  void rebuildControls(){for(auto& control:bandKnobs)removeChildComponent(control.get());bandKnobs.clear();for(uint32_t i=0;i<7;++i)bandKnobs.push_back(makeControl(i));for(auto& control:bandKnobs)addAndMakeVisible(*control);resized();}
-  void selectBand(size_t band){selectedBand=std::min(band,bandCount-1);rebuildControls();updateBandIndicators();repaint();}
-  void toggleBand(size_t band){auto& parameter=info.parameters[band*8+7];const auto current=physical(parameter);parameter.parameter->beginChangeGesture();adjust(parameter,current>.5f?0.:1.);parameter.parameter->endChangeGesture();updateBandIndicators();repaint();}
-  void updateBandIndicators(){for(size_t band=0;band<bandCount;++band){const bool enabled=physical(info.parameters[band*8+7])>.5f;bands[band].setToggleState(band==selectedBand,juce::dontSendNotification);bands[band].setIndicator(enabled?juce::Colours::limegreen:juce::Colours::red);bands[band].setTooltip(enabled?"Enabled — click to select, double-click to turn off":"Disabled — click to select, double-click to turn on");}}
-  void timerCallback()override{updateBandIndicators();repaint();}
-  PluginProcessor& p;uint64_t instance;PluginProcessor::EditorModuleInfo info;juce::Image cap,pointer;juce::Label title,curveHint;std::array<BandButton,bandCount> bands{};StudioButton focusButton{"MODULE FOCUS"},removeButton{"REMOVE"};std::vector<std::unique_ptr<RotaryParameterControl>> bandKnobs;size_t selectedBand=0;bool focused=false;std::function<void(bool)> onFocus;juce::Rectangle<float> plot{};AnalysisHistory history;double sampleRate=44100.;bool haveSpectrum=false;
+  static float physical(const PluginProcessor::EditorParameterInfo& parameter,float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;return float(automationValue(d,normalized));}
+  static juce::String format(const PluginProcessor::EditorParameterInfo& parameter,float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;const double value=automationValue(d,normalized);const int decimals=parameter.unit=="Hz"?0:parameter.name=="Q"?2:1;return juce::String(value,decimals)+(parameter.unit.isEmpty()?juce::String():" "+parameter.unit);}
+  void selectBand(size_t band){selectedBand=std::min(band,bandCount-1);if(bandSelector.getSelectedId()!=int(selectedBand+1))bandSelector.setSelectedId(int(selectedBand+1),juce::dontSendNotification);bandActive.setAccent(juce::Colour(bandColours[selectedBand]));bandAttachment.reset();bandAttachment=std::make_unique<juce::ButtonParameterAttachment>(*info.parameters[selectedBand*8+7].parameter,bandActive);bandAttachment->sendInitialUpdate();for(size_t i=0;i<controls.size();++i){auto& c=controls[i];c.attachment.reset();const auto& parameter=info.parameters[selectedBand*8+i];const auto name="Dynamic EQ Band "+juce::String(int(selectedBand+1)).paddedLeft('0',2)+" "+fieldName(uint32_t(i));c.label.setText(fieldName(uint32_t(i)),juce::dontSendNotification);c.label.setName(name+" Label");c.readout.setName(name+" Value");c.slider.setName(name);c.slider.setColour(juce::Slider::trackColourId,juce::Colour(bandColours[selectedBand]));c.attachment=std::make_unique<juce::SliderParameterAttachment>(*parameter.parameter,c.slider);c.attachment->sendInitialUpdate();updateReadout(i);}actionReadout.setName("Dynamic EQ Band "+juce::String(int(selectedBand+1)).paddedLeft('0',2)+" Action Readout");actionReadout.setColour(juce::Label::textColourId,juce::Colour(bandColours[selectedBand]));updateBandEnabled();updateActionReadout();repaint();}
+  void updateReadout(size_t index){if(index>=controls.size())return;const auto& parameter=info.parameters[selectedBand*8+index];controls[index].readout.setText(format(parameter,float(controls[index].slider.getValue())),juce::dontSendNotification);}
+  void updateBandEnabled(){const bool enabled=physical(info.parameters[selectedBand*8+7])>.5f;bandActive.setToggleState(enabled,juce::dontSendNotification);bandActive.setIndicator(enabled?juce::Colours::limegreen:juce::Colours::red);bandActive.setTooltip(enabled?"Band active — click to disable":"Band inactive — click to enable");}
+  void updateActionReadout(){const float action=liveAction[selectedBand];actionReadout.setText("BAND "+juce::String(int(selectedBand+1))+"  |  DYNAMIC ACTION  "+juce::String(action,2)+" dB",juce::dontSendNotification);}
+  void timerCallback()override{for(size_t i=0;i<bandCount;++i)liveAction[i]=p.dynamicEqActivity(instance,uint32_t(i));updateBandEnabled();updateActionReadout();repaint();}
+  PluginProcessor& p;uint64_t instance;PluginProcessor::EditorModuleInfo info;SliderLookAndFeel sliderLook;juce::Label title,actionReadout;juce::ComboBox bandSelector;StudioButton bandActive{"BAND ACTIVE"},focusButton{"MODULE FOCUS"},removeButton{"REMOVE"};std::array<SliderControl,7> controls{};std::unique_ptr<juce::ButtonParameterAttachment> bandAttachment;std::array<float,bandCount> liveAction{};size_t selectedBand=0;bool focused=false;std::function<void(bool)> onFocus;juce::Rectangle<float> plot{},rightPanel{};
  };
  class StereoPanel final:public juce::Component,private juce::Timer {
  public:
@@ -862,7 +898,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      const auto point=centre+juce::Point<float>(std::clamp(side,-1.f,1.f)*radius,-std::clamp(mid,-1.f,1.f)*radius);
      if(first){path.startNewSubPath(point);first=false;}else path.lineTo(point);
     }
-    g.setColour((trace==0?juce::Colour(0xff58bde8):filtered?bandAccent(int(selectedBand)):juce::Colour(0xffe3ad60)).withAlpha(opacity));g.strokePath(path,juce::PathStrokeType(.8f));
+    g.setColour((trace==0?juce::Colour(0xff58bde8):filtered?bandAccent(int(selectedBand)):juce::Colour(0xffe3ad60)).withAlpha(opacity));strokeContinuousTrace(g,path,.8f);
    }
    }
   }
@@ -947,7 +983,7 @@ private:
  void timerCallback()override{
   if(seenEpoch!=p.editorEpoch()){seenEpoch=p.editorEpoch();select(0);refresh();}
   ModuleRackMeters m;for(int i=0;i<7&&p.readMeters(m);++i)rack.setGlobalLevels(m.input,m.output);
-  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);if(accepted&&dynamicEqPanel)dynamicEqPanel->acceptAnalysis(frame);}
+  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);}
   if(!got)return;
   rack.setSpectrum(spectralDisplay.traces(history,1./30.),float(std::min(20000.,history.sampleRate()*.5)));
   auto images=renderSpectralCurtain(history);

@@ -10,7 +10,7 @@ Each band has Frequency, Static Gain, Q, Threshold, Dynamic Range, Attack, Relea
 
 The side-chain detector is a notch residual, linked across left and right by selecting the greater absolute residual. An attack/release envelope drives a clamped threshold amount. The signed Dynamic Range is added to Static Gain according to that amount, and a peaking biquad applies the resulting gain. Coefficients refresh at a fixed 32-sample cadence and are smoothed; band enable changes are blended over 20 ms. The module adds no latency and allocates no memory in `process`.
 
-The rack panel has eight selectors in one row. A click selects a band; a double-click toggles its Enabled parameter. The selector LED is green when enabled and red when disabled. Seven controls edit the selected band; the live graph displays host-captured input/output spectra and per-band applied dynamic correction. Module Focus expands the analyzer and controls, and Remove uses the rack's normal module removal path.
+The rack panel selects among all eight bands with a band selector and an explicit Band Active button. Its LED is green when enabled and red when disabled. Seven horizontal sliders edit the selected band. The left response plot draws all eight individual filter responses plus the summed response; the selected filter is highlighted gold, and each band readout shows its measured dynamic action in dB. Frequency response, spectrum, transfer, and time-domain traces share rounded continuous strokes. Module Focus expands the plot and controls, and Remove uses the rack's normal module removal path.
 
 ## Host integration
 
@@ -19,6 +19,6 @@ The module descriptor and optional telemetry symbol are defined in `sdk/masterla
 ## Verification performed
 
 - `masterlabpro_dynamic_eq_test`: 8 bands, positive and negative dynamic range, static gain, threshold transparency, disabled-band transparency, state validation, partition invariance, four sample rates, telemetry, and allocation audit.
-- `masterlabpro_plugin_editor_regression`: eight selectors, band double-click enable, host automation gesture, and GUI PNG render.
+- `masterlabpro_plugin_editor_regression`: eight-band selector, Band Active gesture/LED, slider host automation, host-path audio reduction, and GUI PNG render.
 
 The local Windows x64 VST3 build and installer have not yet been run for this change. Listening in FL Studio with this new build remains necessary before calling the port accepted.
