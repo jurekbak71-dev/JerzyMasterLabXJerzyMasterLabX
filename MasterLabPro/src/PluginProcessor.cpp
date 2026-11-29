@@ -12,6 +12,8 @@
 #include "../sdk/CompressorCurve.h"
 #include "../sdk/StereoArchitectSettings.h"
 #include "../sdk/masterlabpro_spectral_eq.h"
+#include "../sdk/masterlabpro_spectral_eq_filter.h"
+#include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include <bit>
 #include <array>
 #include <atomic>
@@ -27,8 +29,9 @@ public:
  explicit PluginProcessor(juce::File root=installedRoot())
   :AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true).withOutput("Output",juce::AudioChannelSet::stereo(),true)),dataDirectory(std::move(root)){
   for(unsigned i=0;i<params.size();++i){
+   const unsigned lane=i<640?i/64:(i-640)/2,parameter=i<640?i%64:64+(i-640)%2;
    auto* p=new juce::AudioParameterFloat(juce::ParameterID{"lane_"+juce::String(i),1},
-      "Lane "+juce::String(i/64+1)+" Parameter "+juce::String(i%64+1),juce::NormalisableRange<float>{0.f,1.f,0.f},0.f);
+      "Lane "+juce::String(lane+1)+" Parameter "+juce::String(parameter+1),juce::NormalisableRange<float>{0.f,1.f,0.f},0.f);
    addParameter(p);params[i]=p;
   }
   bindHost(*host,*automation);
@@ -75,12 +78,12 @@ public:
  std::optional<EditorModuleInfo> editorModule(uint64_t id){
   if(!id)return std::nullopt;
   const std::lock_guard<std::mutex> lock(controlMutex);const auto* d=host->descriptor(id);const auto lane=host->automationLane(id);
-  if(!d||lane>=10||d->parameter_count>64)return std::nullopt;
+  if(!d||lane>=ParameterRegistry::lanes||d->parameter_count>ParameterRegistry::parametersPerLane)return std::nullopt;
   EditorModuleInfo result;result.name=juce::String::fromUTF8(d->name);
   result.compressor=d->type_id_hi==MLP_INPUT_COMPRESSOR_HI&&d->type_id_lo==MLP_INPUT_COMPRESSOR_LO&&d->parameter_count==46;
   result.stereo=d->type_id_hi==stereoTypeHi&&d->type_id_lo==stereoTypeLo&&d->parameter_count>=14;
   result.spectralEq=d->type_id_hi==MLP_SPECTRAL_EQ_TYPE_HI&&d->type_id_lo==MLP_SPECTRAL_EQ_TYPE_LO&&d->parameter_count==MLP_SPECTRAL_EQ_PARAMETER_COUNT;
-  for(uint32_t i=0;i<d->parameter_count;++i){const auto& v=d->parameters[i];result.parameters.push_back({params[lane*64+i],float(normalize(v,v.neutral_value)),juce::String::fromUTF8(v.name),juce::String::fromUTF8(v.unit?v.unit:""),v.minimum,v.maximum,v.step,v.flags});}
+  for(uint32_t i=0;i<d->parameter_count;++i){const auto& v=d->parameters[i];result.parameters.push_back({params[ParameterRegistry::hostIndex(lane,i)],float(normalize(v,v.neutral_value)),juce::String::fromUTF8(v.name),juce::String::fromUTF8(v.unit?v.unit:""),v.minimum,v.maximum,v.step,v.flags});}
   return result;
  }
  juce::String editorLabel(uint64_t id){const std::lock_guard<std::mutex> lock(controlMutex);const auto* d=host->descriptor(id);return d?juce::String::fromUTF8(d->name):juce::String("UNAVAILABLE");}
@@ -91,7 +94,7 @@ public:
   return std::clamp((value-d.minimum)/(d.maximum-d.minimum),0.,1.);
  }
  juce::AudioParameterFloat* editorParameter(uint64_t id,uint32_t index){
-  const std::lock_guard<std::mutex> lock(controlMutex);const auto lane=host->automationLane(id);return lane<10&&index<64?params[lane*64+index]:nullptr;
+  const std::lock_guard<std::mutex> lock(controlMutex);const auto lane=host->automationLane(id);return lane<ParameterRegistry::lanes&&index<ParameterRegistry::parametersPerLane?params[ParameterRegistry::hostIndex(lane,index)]:nullptr;
  }
  bool addModule(int slot,size_t type){
   const std::lock_guard<std::mutex> lock(controlMutex);
@@ -99,7 +102,7 @@ public:
   for(const auto& missing:host->unavailable())if(missing.slot==uint32_t(slot))return false;
   const auto id=nextId++;if(!host->add(type,id))return false;
   const auto* d=host->descriptor(id);const auto lane=host->automationLane(id);
-  for(uint32_t i=0;i<d->parameter_count;++i)*params[lane*64+i]=float(normalize(d->parameters[i],d->parameters[i].default_value));
+  for(uint32_t i=0;i<d->parameter_count;++i)*params[ParameterRegistry::hostIndex(lane,i)]=float(normalize(d->parameters[i],d->parameters[i].default_value));
   if(!order.insert(size_t(slot),id)){host->remove(id);return false;}
   dirty=true;return true;
  }
@@ -121,7 +124,7 @@ public:
   else {StateAccessGate::ControlGuard access(stateGate);state=host->saveState(order);}
   // Host automation is authoritative even before the next audio block.
   for(auto& m:state.modules)if(const auto* d=host->descriptor(m.instance)){
-   for(auto& saved:m.parameters)for(uint32_t i=0;i<d->parameter_count;++i)if(d->parameters[i].id==saved.id)saved.value=automationValue(d->parameters[i],params[m.lane*64+i]->get());
+   for(auto& saved:m.parameters)for(uint32_t i=0;i<d->parameter_count;++i)if(d->parameters[i].id==saved.id)saved.value=automationValue(d->parameters[i],params[ParameterRegistry::hostIndex(m.lane,i)]->get());
   }
   std::vector<uint8_t> bytes;if(RackStateCodec::encode(state,bytes))dest.replaceAll(bytes.data(),bytes.size());
  }
@@ -155,13 +158,13 @@ private:
     double normalized=desc.maximum>desc.minimum?(value-desc.minimum)/(desc.maximum-desc.minimum):0;
     if((desc.flags&MLP_PARAMETER_LOGARITHMIC)&&desc.minimum>0&&desc.maximum>desc.minimum&&value>0)
      normalized=std::log(value/desc.minimum)/std::log(desc.maximum/desc.minimum);
-    *params[lane*64+p]=float(std::clamp(normalized,0.,1.));
+    *params[ParameterRegistry::hostIndex(lane,p)]=float(std::clamp(normalized,0.,1.));
    }
   }
   host->submit(order,true);
   exchange.publish(host.get());
  }
- struct AutomationContext{PluginProcessor* owner=nullptr;std::atomic<bool> frozen{false};std::array<float,640> frozenValues{};};
+ struct AutomationContext{PluginProcessor* owner=nullptr;std::atomic<bool> frozen{false};std::array<float,ParameterRegistry::hostParameterCount> frozenValues{};};
  void bindHost(ModuleRackHost& h,AutomationContext& context){context.owner=this;h.bindAutomation(&context,[](const void* raw,uint32_t index)noexcept{const auto& c=*static_cast<const AutomationContext*>(raw);return c.frozen.load(std::memory_order_acquire)?c.frozenValues[index]:c.owner->params[index]->get();});}
  void collectReplacement(){if(auto* retired=exchange.takeRetired();retired&&retired==oldHost.get()){oldHost.reset();oldAutomation.reset();}}
  void timerCallback() override{
@@ -173,7 +176,7 @@ private:
  std::unique_ptr<ModuleRackHost> host=std::make_unique<ModuleRackHost>();
  std::unique_ptr<ModuleRackHost> oldHost;std::unique_ptr<AutomationContext> automation=std::make_unique<AutomationContext>(),oldAutomation;
  LiveHostExchange<ModuleRackHost> exchange;std::optional<RackState> deferredState;double currentRate=44100.;uint32_t currentBlock=512;
- StateAccessGate stateGate;std::mutex controlMutex;RackOrder order;uint64_t nextId=1;bool dirty=false;std::atomic<uint64_t> epoch{0};std::array<juce::AudioParameterFloat*,640> params{};
+ StateAccessGate stateGate;std::mutex controlMutex;RackOrder order;uint64_t nextId=1;bool dirty=false;std::atomic<uint64_t> epoch{0};std::array<juce::AudioParameterFloat*,ParameterRegistry::hostParameterCount> params{};
 };
 class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Timer {
  using EditorParam=PluginProcessor::EditorParameterInfo;
@@ -478,13 +481,20 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    :p(processor),info(std::move(descriptor)),cap(std::move(metal)),pointer(std::move(indicator)),onFocus(std::move(focus)){
    setName("Spectral EQ Panel");
    title.setText("SPECTRAL EQ / 16 BANDS",juce::dontSendNotification);title.setColour(juce::Label::textColourId,juce::Colour(0xffd4e1e8));
-   addAndMakeVisible(title);addAndMakeVisible(modeButton);addAndMakeVisible(focusButton);addAndMakeVisible(removeButton);
-   modeButton.setName("Spectral EQ Channel Mode");focusButton.setName("Spectral EQ Module Focus");removeButton.setName("Spectral EQ Remove");
-   modeButton.setAccent(juce::Colour(0xff58bde8));focusButton.setAccent(juce::Colour(0xffe3ad60));
-   modeButton.loadSkins(p.dataRoot().getChildFile("assets"));focusButton.loadSkins(p.dataRoot().getChildFile("assets"));removeButton.loadSkins(p.dataRoot().getChildFile("assets"));
+   addAndMakeVisible(title);addAndMakeVisible(modeButton);addAndMakeVisible(characterButton);addAndMakeVisible(focusButton);addAndMakeVisible(removeButton);
+   modeButton.setName("Spectral EQ Channel Mode");characterButton.setName("Spectral EQ Analog Character");focusButton.setName("Spectral EQ Module Focus");removeButton.setName("Spectral EQ Remove");
+   modeButton.setAccent(juce::Colour(0xff58bde8));characterButton.setAccent(juce::Colour(0xff45dc83));focusButton.setAccent(juce::Colour(0xffe3ad60));
+   modeButton.loadSkins(p.dataRoot().getChildFile("assets"));characterButton.loadSkins(p.dataRoot().getChildFile("assets"));focusButton.loadSkins(p.dataRoot().getChildFile("assets"));removeButton.loadSkins(p.dataRoot().getChildFile("assets"));
    modeAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[MLP_SPECTRAL_EQ_MODE_PARAMETER-1].parameter,[this](float){updateModeLabel();});
    modeAttachment->sendInitialUpdate();
-   modeButton.onClick=[this]{const auto& parameter=info.parameters[MLP_SPECTRAL_EQ_MODE_PARAMETER-1];const auto current=int(std::lround(physical(parameter)));MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;modeAttachment->setValueAsCompleteGesture(float(PluginProcessor::normalize(d,(current+1)%3)));};
+   characterAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[MLP_SPECTRAL_EQ_CHARACTER_PARAMETER-1].parameter,[this](float){updateModeLabel();});characterAttachment->sendInitialUpdate();
+   modeButton.onClick=[this]{const auto current=int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_MODE_PARAMETER-1])));setMode((current+1)%3);};
+   characterButton.setTooltip("Digital is constant-Q. Analog is proportional-Q EQ behavior, not hardware circuit emulation.");
+   characterButton.onClick=[this]{const auto& parameter=info.parameters[MLP_SPECTRAL_EQ_CHARACTER_PARAMETER-1];const auto current=int(std::lround(physical(parameter)));MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;characterAttachment->setValueAsCompleteGesture(float(PluginProcessor::normalize(d,current?0:1)));};
+   addAndMakeVisible(filterTypeLabel);filterTypeLabel.setText("SELECTED BAND FILTER",juce::dontSendNotification);filterTypeLabel.setColour(juce::Label::textColourId,juce::Colour(0xffaebdc6));
+   addAndMakeVisible(filterType);filterType.setName("Spectral EQ Filter Type");filterType.setComponentID("spectral-eq-filter-type");
+   for(const auto* item:{"Bell","Low Shelf","High Shelf","High Pass 12 dB/oct","Low Pass 12 dB/oct","Notch"})filterType.addItem(item,filterType.getNumItems()+1);
+   filterType.onChange=[this]{const auto& parameter=info.parameters[MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1+selectedBand];const int current=int(std::lround(physical(parameter))),next=filterType.getSelectedId()-1;if(current==next)return;parameter.parameter->beginChangeGesture();adjust(parameter,next);parameter.parameter->endChangeGesture();updateBandIndicators();repaint();};
    focusButton.onClick=[this]{setFocused(!focused);};removeButton.onClick=std::move(remove);
    for(size_t i=0;i<bands.size();++i){
     auto& button=bands[i];button.setButtonText(juce::String(int(i+1)).paddedLeft('0',2));
@@ -493,7 +503,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     button.loadSkins(p.dataRoot().getChildFile("assets"));
    }
    addAndMakeVisible(curveHint);
-   curveHint.setText("Drag nodes: frequency / gain    Mouse wheel: Q    Red lamp: flat band",juce::dontSendNotification);
+   curveHint.setText("Drag nodes: frequency / gain    Wheel: Q    Green: active curve   Red: neutral Bell / Shelf",juce::dontSendNotification);
    curveHint.setColour(juce::Label::textColourId,juce::Colour(0xff9fb0bb));
    rebuildBandControls();removeButton.onClick=std::move(remove);startTimerHz(30);
   }
@@ -501,9 +511,10 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   void setFocused(bool value){focused=value;focusButton.setButtonText(focused?"EXIT FOCUS":"MODULE FOCUS");focusButton.setIndicator(focused?juce::Colour(0xffe3ad60):juce::Colour(0xff59656d));if(onFocus)onFocus(focused);}
   void resized()override{
    auto area=getLocalBounds().reduced(7,5);auto header=area.removeFromTop(28);
-   removeButton.setBounds(header.removeFromRight(98).reduced(2,1));focusButton.setBounds(header.removeFromRight(112).reduced(2,1));modeButton.setBounds(header.removeFromRight(106).reduced(2,1));title.setBounds(header);
+   removeButton.setBounds(header.removeFromRight(98).reduced(2,1));focusButton.setBounds(header.removeFromRight(112).reduced(2,1));characterButton.setBounds(header.removeFromRight(108).reduced(2,1));modeButton.setBounds(header.removeFromRight(96).reduced(2,1));title.setBounds(header);
    auto bandRow=area.removeFromTop(27);
    for(size_t i=0;i<bands.size();++i){const int left=bandRow.getX()+bandRow.getWidth()*int(i)/int(bands.size()),right=bandRow.getX()+bandRow.getWidth()*int(i+1)/int(bands.size());bands[i].setBounds(left,bandRow.getY(),right-left,bandRow.getHeight());}
+   auto typeRow=area.removeFromTop(25);filterTypeLabel.setBounds(typeRow.removeFromLeft(162));filterType.setBounds(typeRow.removeFromLeft(202).reduced(2,1));
    area.removeFromBottom(19);auto controls=area.removeFromBottom(juce::jlimit(86,148,area.getHeight()*38/100));
    const int gap=4;
    for(size_t i=0;i<bandKnobs.size();++i){const int left=controls.getX()+controls.getWidth()*int(i)/3,right=controls.getX()+controls.getWidth()*int(i+1)/3;bandKnobs[i]->setBounds(left,controls.getY(),right-left-gap,controls.getHeight());}
@@ -519,7 +530,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    juce::Path response;constexpr int samples=256;
    for(int i=0;i<samples;++i){const float fraction=float(i)/float(samples-1),hz=20.f*std::pow(1000.f,fraction);double db=0.;for(size_t band=0;band<bands.size();++band)db+=bandDb(band,hz);const auto point=juce::Point<float>(xAt(graph,hz),yAt(graph,float(std::clamp(db,-18.,18.))));if(i==0)response.startNewSubPath(point);else response.lineTo(point);}
    g.setColour(juce::Colour(0xff58bde8));g.strokePath(response,juce::PathStrokeType(2.f));
-   for(size_t band=0;band<bands.size();++band){const auto frequency=physical(info.parameters[band*3]),gain=physical(info.parameters[band*3+1]);const auto point=juce::Point<float>(xAt(graph,frequency),yAt(graph,float(gain)));const auto colour=bandAccent(int(band%8));g.setColour(colour.withAlpha(band==selectedBand?.32f:.15f));g.fillEllipse(juce::Rectangle<float>(band==selectedBand?18.f:12.f,band==selectedBand?18.f:12.f).withCentre(point));g.setColour(colour);g.drawEllipse(juce::Rectangle<float>(band==selectedBand?11.f:7.f,band==selectedBand?11.f:7.f).withCentre(point),band==selectedBand?2.f:1.f);}
+   for(size_t band=0;band<bands.size();++band){const auto frequency=physical(info.parameters[band*3]);const auto point=juce::Point<float>(xAt(graph,frequency),yAt(graph,bandGain(band)));const auto colour=bandAccent(int(band%8));g.setColour(colour.withAlpha(band==selectedBand?.32f:.15f));g.fillEllipse(juce::Rectangle<float>(band==selectedBand?18.f:12.f,band==selectedBand?18.f:12.f).withCentre(point));g.setColour(colour);g.drawEllipse(juce::Rectangle<float>(band==selectedBand?11.f:7.f,band==selectedBand?11.f:7.f).withCentre(point),band==selectedBand?2.f:1.f);}
    auto label=plot.toNearestInt().reduced(8,4).removeFromTop(14);g.setColour(juce::Colour(0xffd5e1e7));g.drawFittedText("LIVE IN / OUT SPECTRUM (dBFS)  +  EQ TARGET RESPONSE (dB)",label,juce::Justification::centredLeft,1,.7f);
   }
   void acceptAnalysis(const AnalysisFrame& frame){if(!moduleHistory.accept(frame))return;analyzerRate=frame.sampleRate;haveSpectrum=true;repaint();}
@@ -551,34 +562,35 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   static float physical(const EditorParam& parameter){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;return float(automationValue(d,parameter.parameter->get()));}
   static void adjust(const EditorParam& parameter,double value){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;parameter.parameter->setValueNotifyingHost(float(PluginProcessor::normalize(d,value)));}
   std::unique_ptr<RotaryParameterControl> makeControl(uint32_t index){const auto parameter=info.parameters[index];return std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,juce::Colour(0xff58bde8),parameter.name,[parameter](float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;const auto value=automationValue(d,normalized);return juce::String(value,parameter.unit=="Hz"?0:1)+(parameter.unit.isEmpty()?juce::String():" "+parameter.unit);});}
-  void rebuildBandControls(){for(auto& control:bandKnobs)removeChildComponent(control.get());bandKnobs.clear();for(size_t parameter=0;parameter<3;++parameter)bandKnobs.push_back(makeControl(uint32_t(selectedBand*3+parameter)));for(auto& control:bandKnobs)addAndMakeVisible(*control);resized();}
+  void rebuildBandControls(){for(auto& control:bandKnobs)removeChildComponent(control.get());bandKnobs.clear();for(size_t parameter=0;parameter<3;++parameter)bandKnobs.push_back(makeControl(uint32_t(selectedBand*3+parameter)));for(auto& control:bandKnobs)addAndMakeVisible(*control);typeAttachment.reset();const auto parameter=info.parameters[MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1+selectedBand];typeAttachment=std::make_unique<juce::ParameterAttachment>(*parameter.parameter,[this,parameter](float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;filterType.setSelectedId(int(std::lround(automationValue(d,normalized)))+1,juce::dontSendNotification);});typeAttachment->sendInitialUpdate();resized();}
   void selectBand(size_t band){selectedBand=std::min(band,bands.size()-1);rebuildBandControls();updateBandIndicators();repaint();}
-  void updateBandIndicators(){for(size_t i=0;i<bands.size();++i){bands[i].setToggleState(i==selectedBand,juce::dontSendNotification);bands[i].setIndicator(std::abs(physical(info.parameters[i*3+1]))>.001f?juce::Colours::limegreen:juce::Colours::red);}}
-  void updateModeLabel(){static constexpr const char* labels[]{"STEREO","MID","SIDE"};const int mode=juce::jlimit(0,2,int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_MODE_PARAMETER-1]))));modeButton.setButtonText(labels[mode]);repaint();}
+  void updateBandIndicators(){for(size_t i=0;i<bands.size();++i){bands[i].setToggleState(i==selectedBand,juce::dontSendNotification);const int type=int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1+i])));const bool gainFilter=type<=MLP_SPECTRAL_EQ_HIGH_SHELF;const bool active=gainFilter?std::abs(physical(info.parameters[i*3+1]))>.001f:type>=MLP_SPECTRAL_EQ_HIGH_PASS;bands[i].setIndicator(active?juce::Colours::limegreen:juce::Colours::red);if(i==selectedBand&&bandKnobs.size()==3){bandKnobs[1]->setEnabled(gainFilter);bandKnobs[1]->setName(gainFilter?info.parameters[i*3+1].name:"Gain not used");}}}
+  void setMode(int value){const auto& parameter=info.parameters[MLP_SPECTRAL_EQ_MODE_PARAMETER-1];MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;modeAttachment->setValueAsCompleteGesture(float(PluginProcessor::normalize(d,value)));}
+  void updateModeLabel(){static constexpr const char* labels[]{"STEREO","MID","SIDE"};const int value=juce::jlimit(0,2,int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_MODE_PARAMETER-1]))));modeButton.setButtonText(labels[value]);const bool analog=physical(info.parameters[MLP_SPECTRAL_EQ_CHARACTER_PARAMETER-1])>.5f;characterButton.setButtonText(analog?"ANALOG Q":"DIGITAL Q");characterButton.setIndicator(analog?juce::Colour(0xff45dc83):juce::Colour(0xffdb6262));repaint();}
   juce::Rectangle<float> graphArea()const{return plot.reduced(43,19).withTrimmedBottom(13);}
   static float xAt(juce::Rectangle<float> area,float hz){return area.getX()+area.getWidth()*std::log(std::clamp(hz,20.f,20000.f)/20.f)/std::log(1000.f);}
   static float yAt(juce::Rectangle<float> area,float db){return area.getY()+(18.f-std::clamp(db,-18.f,18.f))*area.getHeight()/36.f;}
   double bandDb(size_t band,float hz)const{
    const auto frequency=double(physical(info.parameters[band*3])),gain=double(physical(info.parameters[band*3+1])),q=double(physical(info.parameters[band*3+2]));
-   const auto rate=std::max(8000.,p.getSampleRate()),w=2.*3.14159265358979323846*frequency/rate,A=std::pow(10.,gain/40.),alpha=std::sin(w)/(2.*q),den=1.+alpha/A;
-   const double b0=(1.+alpha*A)/den,b1=-2.*std::cos(w)/den,b2=(1.-alpha*A)/den,a1=b1,a2=(1.-alpha/A)/den;
-   const double angle=2.*3.14159265358979323846*hz/rate,c=std::cos(angle),s=std::sin(angle),c2=std::cos(2.*angle),s2=std::sin(2.*angle);
-   const double nr=b0+b1*c+b2*c2,ni=b1*s+b2*s2,dr=1.+a1*c+a2*c2,di=a1*s+a2*s2;
-   return 20.*std::log10(std::max(1e-9,std::sqrt((nr*nr+ni*ni)/std::max(1e-18,dr*dr+di*di))));
+   const int type=int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1+band])));
+   const bool analog=physical(info.parameters[MLP_SPECTRAL_EQ_CHARACTER_PARAMETER-1])>.5f;
+   const auto rate=std::max(8000.,p.getSampleRate());
+   return 20.*std::log10(std::max(1e-9,mlp::spectral_eq::magnitude(mlp::spectral_eq::design(rate,frequency,gain,q,type,analog),rate,hz)));
   }
   size_t nearestBand(juce::Point<float> point,juce::Rectangle<float> graph)const{
    size_t nearest=bands.size();float distance=14.f;
-   for(size_t i=0;i<bands.size();++i){const auto node=juce::Point<float>(xAt(graph,physical(info.parameters[i*3])),yAt(graph,physical(info.parameters[i*3+1])));const float current=node.getDistanceFrom(point);if(current<distance){distance=current;nearest=i;}}
+   for(size_t i=0;i<bands.size();++i){const auto node=juce::Point<float>(xAt(graph,physical(info.parameters[i*3])),yAt(graph,bandGain(i)));const float current=node.getDistanceFrom(point);if(current<distance){distance=current;nearest=i;}}
    return nearest;
   }
+  float bandGain(size_t band)const{const int type=int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1+band])));return type<=MLP_SPECTRAL_EQ_HIGH_SHELF?physical(info.parameters[band*3+1]):0.f;}
   void updateNode(juce::Point<float> point,juce::Rectangle<float> graph){
-   auto& frequency=info.parameters[*dragIndex*3];auto& gain=info.parameters[*dragIndex*3+1];const auto x=std::clamp((point.x-graph.getX())/std::max(1.f,graph.getWidth()),0.f,1.f),y=std::clamp((point.y-graph.getY())/std::max(1.f,graph.getHeight()),0.f,1.f);adjust(frequency,20.*std::pow(1000.,x));adjust(gain,18.-36.*y);repaint();
+   auto& frequency=info.parameters[*dragIndex*3];auto& gain=info.parameters[*dragIndex*3+1];const auto x=std::clamp((point.x-graph.getX())/std::max(1.f,graph.getWidth()),0.f,1.f),y=std::clamp((point.y-graph.getY())/std::max(1.f,graph.getHeight()),0.f,1.f);adjust(frequency,20.*std::pow(1000.,x));const int type=int(std::lround(physical(info.parameters[MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1+*dragIndex])));if(type<=MLP_SPECTRAL_EQ_HIGH_SHELF)adjust(gain,18.-36.*y);repaint();
   }
   void finishGesture(){if(!dragIndex)return;info.parameters[*dragIndex*3].parameter->endChangeGesture();info.parameters[*dragIndex*3+1].parameter->endChangeGesture();dragIndex.reset();}
   void timerCallback()override{updateBandIndicators();repaint();}
   PluginProcessor& p;PluginProcessor::EditorModuleInfo info;juce::Image cap,pointer;
-  juce::Label title,curveHint;std::array<BandButton,bandCount> bands{};StudioButton modeButton{"STEREO"},focusButton{"MODULE FOCUS"},removeButton{"REMOVE"};
-  std::unique_ptr<juce::ParameterAttachment> modeAttachment;std::vector<std::unique_ptr<RotaryParameterControl>> bandKnobs;
+  juce::Label title,curveHint,filterTypeLabel;juce::ComboBox filterType;std::array<BandButton,bandCount> bands{};StudioButton modeButton{"STEREO"},characterButton{"DIGITAL Q"},focusButton{"MODULE FOCUS"},removeButton{"REMOVE"};
+  std::unique_ptr<juce::ParameterAttachment> modeAttachment,characterAttachment,typeAttachment;std::vector<std::unique_ptr<RotaryParameterControl>> bandKnobs;
   juce::Rectangle<float> plot{};std::optional<size_t> dragIndex;size_t selectedBand=0;bool focused=false;std::function<void(bool)> onFocus;
   AnalysisHistory moduleHistory;double analyzerRate=44100.;bool haveSpectrum=false;
  };
@@ -594,8 +606,8 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    setName("Stereo Architect Panel");
    scopeBand.setButtonText("FULL");scopeBand.setClickingTogglesState(true);scopeBand.onClick=[this]{scopeBand.setButtonText(scopeBand.getToggleState()?"BAND":"FULL");repaint();};addAndMakeVisible(scopeBand);
    p.setStereoScope(instance);
-   addAndMakeVisible(bypass);addAndMakeVisible(removeButton);addAndMakeVisible(modeButton);addAndMakeVisible(stereoizeButton);
-   modeButton.setName("Stereo Mode");stereoizeButton.setName("Stereoize Enable");
+   addAndMakeVisible(bypass);addAndMakeVisible(removeButton);addAndMakeVisible(modeButton);addAndMakeVisible(stereoizeButton);addAndMakeVisible(monoCompatibilityButton);
+   modeButton.setName("Stereo Mode");stereoizeButton.setName("Stereoize Enable");monoCompatibilityButton.setName("Mono Compatibility");
    modeButton.loadSkins(p.dataRoot().getChildFile("assets"));
    if(info.parameters.size()>14){
     modeAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[14].parameter,[this](float){
@@ -616,13 +628,20 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     stereoizeAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[22].parameter,[this](float value){
      stereoizeButton.setButtonText(value>.5f?"STEREOIZE ON":"STEREOIZE OFF");
      stereoizeButton.setToggleState(value>.5f,juce::dontSendNotification);
-     stereoizeButton.setIndicator(value>.5f?juce::Colours::limegreen:juce::Colours::grey);
+     stereoizeButton.setIndicator(value>.5f?juce::Colours::limegreen:juce::Colours::red);
     });
     stereoizeAttachment->sendInitialUpdate();
    }else stereoizeButton.setVisible(false);
    stereoizeButton.onClick=[this]{
     if(stereoizeAttachment){const auto value=physical(info.parameters[22]);stereoizeAttachment->setValueAsCompleteGesture(value>.5f?0.f:1.f);}
    };
+   if(info.parameters.size()>=28){
+    monoCompatibilityAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[27].parameter,[this](float value){
+     const bool mono=value>.5f;monoCompatibilityButton.setButtonText(mono?"MONO ON":"MONO OFF");monoCompatibilityButton.setToggleState(mono,juce::dontSendNotification);monoCompatibilityButton.setIndicator(mono?juce::Colours::limegreen:juce::Colours::red);
+    });monoCompatibilityAttachment->sendInitialUpdate();
+    monoCompatibilityButton.setTooltip("ON folds the module output to dual mono for a direct mono-compatibility check. OFF keeps the processed stereo output.");
+    monoCompatibilityButton.onClick=[this]{if(monoCompatibilityAttachment){const auto value=physical(info.parameters[27]);monoCompatibilityAttachment->setValueAsCompleteGesture(value>.5f?0.f:1.f);}};
+   }else monoCompatibilityButton.setVisible(false);
    removeButton.onClick=std::move(remove);
    bypass.onClick=[this]{bypassAttachment.setValueAsCompleteGesture(info.parameters[13].parameter->get()<.5f?1.f:0.f);};
    bypass.loadSkins(p.dataRoot().getChildFile("assets"));removeButton.loadSkins(p.dataRoot().getChildFile("assets"));
@@ -646,6 +665,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    bypass.setBounds(header.removeFromRight(104).reduced(3,0));
    if(modeButton.isVisible())modeButton.setBounds(header.removeFromRight(104).reduced(3,0));
    if(stereoizeButton.isVisible())stereoizeButton.setBounds(header.removeFromRight(124).reduced(3,0));
+   if(monoCompatibilityButton.isVisible())monoCompatibilityButton.setBounds(header.removeFromRight(120).reduced(3,0));
    scopeBand.setBounds(header.removeFromRight(92).reduced(3,0));
    area.removeFromBottom(29);
    auto controls=area.removeFromBottom(std::min(115,area.getHeight()/2));
@@ -802,8 +822,8 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    repaint();
   }
   PluginProcessor& p;uint64_t instance;PluginProcessor::EditorModuleInfo info;
-  StudioButton bypass,removeButton{"REMOVE"},modeButton{"NATURAL"},stereoizeButton{"STEREOIZE OFF"};juce::ParameterAttachment bypassAttachment;
-  std::unique_ptr<juce::ParameterAttachment> modeAttachment,stereoizeAttachment;
+  StudioButton bypass,removeButton{"REMOVE"},modeButton{"NATURAL"},stereoizeButton{"STEREOIZE OFF"},monoCompatibilityButton{"MONO OFF"};juce::ParameterAttachment bypassAttachment;
+  std::unique_ptr<juce::ParameterAttachment> modeAttachment,stereoizeAttachment,monoCompatibilityAttachment;
   std::vector<std::unique_ptr<RotaryParameterControl>> widthKnobs;
   StudioButton scopeBand;AnalysisFrame scopeIncoming{};std::array<AnalysisFrame,20> scopeTrail{};std::array<double,20> scopeTimes{};size_t scopeWrite=0,scopeCount=0;
   juce::Rectangle<float> plot,scopeArea;std::optional<size_t> dragIndex;size_t selectedBand=0;

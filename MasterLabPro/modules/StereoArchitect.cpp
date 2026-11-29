@@ -6,7 +6,7 @@
 
 namespace {
 constexpr auto parameters=[] {
- std::array<MlpParameterDescriptor,27> result{};
+ std::array<MlpParameterDescriptor,28> result{};
  for(uint32_t i=0;i<7;++i)
   result[i]={sizeof(MlpParameterDescriptor),i+1,MLP_PARAMETER_AUTOMATABLE,0,ml::stereoBands[i],"%",0,200,100,100,0,20};
  constexpr const char* splitNames[]{"SUB / LOW","LOW / LOW MID","LOW MID / MID","MID / HIGH MID","HIGH MID / HIGH","HIGH / AIR"};
@@ -22,14 +22,17 @@ constexpr auto parameters=[] {
  result[23]={sizeof(MlpParameterDescriptor),24,MLP_PARAMETER_AUTOMATABLE,0,"Amount","%",0,100,30,30,0,20};
  result[24]={sizeof(MlpParameterDescriptor),25,MLP_PARAMETER_AUTOMATABLE,0,"Spread","%",0,100,50,50,0,20};
  result[25]={sizeof(MlpParameterDescriptor),26,MLP_PARAMETER_AUTOMATABLE,0,"Character","%",0,100,50,50,0,20};
- result[26]={sizeof(MlpParameterDescriptor),27,MLP_PARAMETER_AUTOMATABLE,0,"Mono Compatibility","%",0,100,25,25,0,20};
+ result[26]={sizeof(MlpParameterDescriptor),27,MLP_PARAMETER_AUTOMATABLE,0,"Stereoize Compatibility","%",0,100,25,25,0,20};
+ result[27]={sizeof(MlpParameterDescriptor),28,MLP_PARAMETER_AUTOMATABLE|MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM,0,"Mono Compatibility","",0,1,0,0,1,20};
  return result;
 }();
 constexpr auto legacyParameterCount=14u;
 constexpr auto legacyBytes=4u+4u*legacyParameterCount;
 constexpr auto intermediateParameterCount=22u;
 constexpr auto intermediateBytes=4u+4u*intermediateParameterCount;
-constexpr auto currentParameterCount=27u;
+constexpr auto previousParameterCount=27u;
+constexpr auto previousBytes=4u+4u*previousParameterCount;
+constexpr auto currentParameterCount=28u;
 constexpr auto bytes=4u+4u*uint32_t(parameters.size());
 constexpr MlpModuleDescriptor descriptor{sizeof(descriptor),MLP_ABI_MAJOR,MLP_ABI_MINOR,2,ml::stereoTypeHi,ml::stereoTypeLo,
  MLP_CAP_STEREO|MLP_CAP_STATE|MLP_CAP_CONCURRENT_STATE_READ,2,2,uint32_t(parameters.size()),0,
@@ -38,11 +41,11 @@ static_assert(std::atomic<float>::is_always_lock_free&&std::atomic<uint64_t>::is
 }
 struct MlpInstance {
  std::array<std::atomic<float>,14> target{};
- std::array<std::atomic<float>,13> extended{};
+ std::array<std::atomic<float>,14> extended{};
  std::array<float,7> widths{};
  std::array<float,6> splits{},filterState{};
  std::array<float,5> stereoizeControls{};
- float rate=48000,bypass=0,leftPower=0,rightPower=0,crossPower=0,allpassInput=0,allpassOutput=0,ultraInput=0,ultraOutput=0,decorrelationMix=0;
+ float rate=48000,bypass=0,leftPower=0,rightPower=0,crossPower=0,allpassInput=0,allpassOutput=0,ultraInput=0,ultraOutput=0,decorrelationMix=0,monoCompatibility=0;
  std::atomic<uint64_t> display{0},energyDisplay{0};
  uint32_t frames=0;
  MlpInstance(){
@@ -68,6 +71,7 @@ void MLP_CALL reset(MlpInstance* p){
  }
  p->allpassInput=p->allpassOutput=p->ultraInput=p->ultraOutput=p->decorrelationMix=0;
  for(size_t i=0;i<p->stereoizeControls.size();++i)p->stereoizeControls[i]=p->extended[8+i].load(std::memory_order_relaxed);
+ p->monoCompatibility=p->extended[13].load(std::memory_order_relaxed);
  for(size_t i=0;i<6;++i)p->splits[i]=p->target[7+i].load(std::memory_order_relaxed);
  p->splits=ml::orderedStereoSplits(p->splits,std::min(20000.f,p->rate*.45f));
  p->bypass=p->target[13].load(std::memory_order_relaxed);
@@ -113,6 +117,7 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* context){
  std::array<float,5> stereoizeTargets{};
  for(size_t i=0;i<stereoizeTargets.size();++i)stereoizeTargets[i]=p->extended[8+i].load(std::memory_order_relaxed);
  const float bypass=p->target[13].load(std::memory_order_relaxed);
+ const float monoCompatibilityTarget=p->extended[13].load(std::memory_order_relaxed);
  float midPower=0,sidePower=0;
  const float meterStep=float(-std::expm1(-8./p->rate));
  for(uint32_t frame=0;frame<context->frames;++frame){
@@ -157,12 +162,14 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* context){
   const float outputSide=widthSide+stereoizeSide;
   const float wetL=inputMid+outputSide,wetR=inputMid-outputSide;
   const float outL=std::lerp(wetL,left,p->bypass),outR=std::lerp(wetR,right,p->bypass);
-  p->leftPower=std::lerp(p->leftPower,outL*outL,meterStep);
-  p->rightPower=std::lerp(p->rightPower,outR*outR,meterStep);
-  p->crossPower=std::lerp(p->crossPower,outL*outR,meterStep);
-  const float mid=(outL+outR)*.5f,wetSide=(outL-outR)*.5f;
+  p->monoCompatibility=smooth(p->monoCompatibility,monoCompatibilityTarget,widthStep);
+  const float mono=.5f*(outL+outR),finalL=std::lerp(outL,mono,p->monoCompatibility),finalR=std::lerp(outR,mono,p->monoCompatibility);
+  p->leftPower=std::lerp(p->leftPower,finalL*finalL,meterStep);
+  p->rightPower=std::lerp(p->rightPower,finalR*finalR,meterStep);
+  p->crossPower=std::lerp(p->crossPower,finalL*finalR,meterStep);
+  const float mid=(finalL+finalR)*.5f,wetSide=(finalL-finalR)*.5f;
   midPower+=mid*mid;sidePower+=wetSide*wetSide;
-  context->audio[0][frame]=outL;context->audio[1][frame]=outR;
+  context->audio[0][frame]=finalL;context->audio[1][frame]=finalR;
  }
  p->leftPower=ml::flushCompressorSample(p->leftPower);p->rightPower=ml::flushCompressorSample(p->rightPower);
  p->crossPower=ml::flushCompressorSample(p->crossPower);
@@ -195,13 +202,13 @@ MlpResult MLP_CALL save(const MlpInstance* p,void* data,uint32_t capacity,uint32
  return MLP_OK;
 }
 MlpResult MLP_CALL load(MlpInstance* p,const void* data,uint32_t size){
- if(!p||!data||(size!=bytes&&size!=legacyBytes&&size!=intermediateBytes))return MLP_ERROR_ARGUMENT;
+ if(!p||!data||(size!=bytes&&size!=legacyBytes&&size!=intermediateBytes&&size!=previousBytes))return MLP_ERROR_ARGUMENT;
  const auto* in=static_cast<const uint8_t*>(data);
  auto read=[&](size_t pos){uint32_t value=0;for(unsigned i=0;i<4;++i)value|=uint32_t(in[pos+i])<<(i*8);return value;};
  if(read(0)!=0x31414c4d)return MLP_ERROR_STATE;
  std::array<float,parameters.size()> values{};
  for(size_t i=0;i<values.size();++i)values[i]=float(parameters[i].default_value);
- const size_t storedCount=size==legacyBytes?legacyParameterCount:size==intermediateBytes?intermediateParameterCount:currentParameterCount;
+ const size_t storedCount=size==legacyBytes?legacyParameterCount:size==intermediateBytes?intermediateParameterCount:size==previousBytes?previousParameterCount:currentParameterCount;
  for(size_t i=0;i<storedCount;++i){
   values[i]=std::bit_cast<float>(read(4+4*i));
   if(!std::isfinite(values[i])||values[i]<float(parameters[i].minimum)||values[i]>float(parameters[i].maximum))return MLP_ERROR_STATE;

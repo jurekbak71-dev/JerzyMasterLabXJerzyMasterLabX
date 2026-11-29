@@ -7,7 +7,7 @@
 namespace ml {
 inline constexpr uint64_t stereoTypeHi=UINT64_C(0x4d4c505354455245);
 inline constexpr uint64_t stereoTypeLo=UINT64_C(0x473a093428d79451);
-inline constexpr std::array<double,6> stereoSplits{60,250,500,2000,4000,8000};
+inline constexpr std::array<double,6> stereoSplits{120,400,900,2500,5000,9000};
 inline constexpr std::array<const char*,7> stereoBands{"SUB","LOW","LOW MID","MID","HIGH MID","HIGH","AIR"};
 inline std::array<float,6> orderedStereoSplits(std::array<float,6> requested,float upper) noexcept {
  float minimum=20.f;

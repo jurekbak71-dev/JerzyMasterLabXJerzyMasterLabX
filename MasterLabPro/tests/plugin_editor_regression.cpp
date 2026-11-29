@@ -2,6 +2,7 @@
 #include "RackTiles.h"
 #include "RackState.h"
 #include "RotaryParameterControl.h"
+#include "StudioControls.h"
 #include "masterlabpro_input_compressor.h"
 #include "StereoArchitectSettings.h"
 #include "masterlabpro_spectral_eq.h"
@@ -247,7 +248,8 @@ int main(int argc,char** argv){
  auto* stereoPanel=named(*editor,"Stereo Architect Panel");if(!stereoPanel)return 18;
  auto* modeButton=dynamic_cast<juce::Button*>(named(*stereoPanel,"Stereo Mode"));
  auto* stereoizeButton=dynamic_cast<juce::Button*>(named(*stereoPanel,"Stereoize Enable"));
- if(!modeButton||!stereoizeButton||stereo->getParameters().size()<27)return 25;
+ auto* monoCompatibilityButton=dynamic_cast<juce::Button*>(named(*stereoPanel,"Mono Compatibility"));
+ if(!modeButton||!stereoizeButton||!monoCompatibilityButton||stereo->getParameters().size()<28)return 25;
  juce::Component* modeComponent=modeButton;
  const auto modePoint=modeButton->getLocalBounds().toFloat().getCentre();
  const auto modeDown=mouse(*modeButton,juce::ModifierKeys::leftButtonModifier,modePoint);
@@ -262,14 +264,22 @@ int main(int argc,char** argv){
  const auto modeHostValue=modeParameter->getValue();
  std::cout<<"Stereo host mode value: "<<modeHostValue<<"\n";
  if(modeHostValue<.49f||modeHostValue>.51f)return 26;
+ auto* monoStudio=dynamic_cast<ml::StudioButton*>(monoCompatibilityButton);auto* stereoizeStudio=dynamic_cast<ml::StudioButton*>(stereoizeButton);
+ if(!monoStudio||!stereoizeStudio||stereoParameters.getUnchecked(27)->getValue()>.01f||monoCompatibilityButton->getButtonText()!="MONO OFF"||monoStudio->indicatorColour()!=juce::Colours::red)return 87;
+ click(*monoCompatibilityButton);
+ if(stereoParameters.getUnchecked(27)->getValue()<.99f||monoCompatibilityButton->getButtonText()!="MONO ON"||monoStudio->indicatorColour()!=juce::Colours::limegreen)return 88;
+ click(*monoCompatibilityButton);
+ if(stereoParameters.getUnchecked(27)->getValue()>.01f||monoCompatibilityButton->getButtonText()!="MONO OFF")return 89;
  juce::Component* stereoizeComponent=stereoizeButton;
  const auto stereoizePoint=stereoizeButton->getLocalBounds().toFloat().getCentre();
  const auto stereoizeDown=mouse(*stereoizeButton,juce::ModifierKeys::leftButtonModifier,stereoizePoint);
  const auto stereoizeUp=mouse(*stereoizeButton,juce::ModifierKeys{},stereoizePoint);
  stereoizeComponent->mouseDown(stereoizeDown);stereoizeComponent->mouseUp(stereoizeUp);
  if(stereoParameters.getUnchecked(22)->getValue()<.99f)return 27;
+ if(stereoizeButton->getButtonText()!="STEREOIZE ON"||stereoizeStudio->indicatorColour()!=juce::Colours::limegreen)return 90;
+ click(*stereoizeButton);if(stereoParameters.getUnchecked(22)->getValue()>.01f||stereoizeStudio->indicatorColour()!=juce::Colours::red)return 91;click(*stereoizeButton);
  std::cout<<"Stereoize button clicked\n";
- const auto bandStateBefore=stereoParameters.getUnchecked(16)->getValue();
+ const auto bandStateBefore=stereoParameters.getUnchecked(15)->getValue();
  const int stereoAreaHeight=stereoPanel->getHeight()-8;
  const int stereoPlotHeight=stereoAreaHeight-30-29;
  const int stereoControlsHeight=std::min(115,stereoPlotHeight/2);
@@ -277,10 +287,10 @@ int main(int argc,char** argv){
  const auto bandTogglePoint=juce::Point<float>(float(stereoPanel->getWidth())*.2f,bandLabelY);
  const auto bandToggle=mouse(*stereoPanel,juce::ModifierKeys::leftButtonModifier,bandTogglePoint);
  stereoPanel->mouseDown(bandToggle);stereoPanel->mouseUp(bandToggle);
- if(stereoParameters.getUnchecked(16)->getValue()==bandStateBefore){std::cerr<<"Stereo per-band switch did not change its host parameter\n";return 28;}
+ if(stereoParameters.getUnchecked(15)->getValue()==bandStateBefore){std::cerr<<"Stereo per-band switch did not change its host parameter\n";return 28;}
  // Exercise real editor gesture, not just screenshot creation.
  std::array<float,7> widthsBefore{};for(int i=0;i<7;++i)widthsBefore[size_t(i)]=stereoParameters.getUnchecked(i)->getValue();
- const auto point=juce::Point<float>(float(stereoPanel->getWidth())*.39f,float(stereoPanel->getHeight())*.24f);
+ const auto point=juce::Point<float>(float(stereoPanel->getWidth())*.20f,float(stereoPanel->getHeight())*.24f);
  const auto down=mouse(*stereoPanel,juce::ModifierKeys::leftButtonModifier,point);
  stereoPanel->mouseDown(down);stereoPanel->mouseUp(down);
  bool changed=false;for(int i=0;i<7;++i)if(stereoParameters.getUnchecked(i)->getValue()!=widthsBefore[size_t(i)])changed=true;
@@ -323,10 +333,19 @@ int main(int argc,char** argv){
  auto* focus=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Module Focus"));if(!focus||eqPanel->getHeight()<500)return 81;
  click(*focus);if(eqPanel->getHeight()>=500)return 82;click(*focus);if(eqPanel->getHeight()<500)return 83;
  auto* mode=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Channel Mode"));if(!mode)return 73;
+ auto* character=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Analog Character"));auto* filterType=dynamic_cast<juce::ComboBox*>(named(*eqPanel,"Spectral EQ Filter Type"));if(!character||!filterType||filterType->getNumItems()!=6||filterType->getWidth()<150)return 84;
  const auto eqParameters=spectral->getParameters();if(eqParameters.size()<MLP_SPECTRAL_EQ_PARAMETER_COUNT)return 74;
  auto* hostMode=eqParameters.getUnchecked(MLP_SPECTRAL_EQ_MODE_PARAMETER-1);const auto modeBefore=hostMode->getValue();click(*mode);
  if(hostMode->getValue()==modeBefore)return 75;
  auto* bandOne=dynamic_cast<juce::Button*>(named(*eqPanel,"Spectral EQ Band 01"));if(!bandOne)return 76;click(*bandOne);
+ filterType->setSelectedId(5,juce::sendNotificationSync);
+ if(eqParameters.getUnchecked(49)->getValue()<.79f){std::cerr<<"Spectral EQ low-pass selector failed to update its host parameter\n";return 85;}
+ juce::Timer::callPendingTimersSynchronously();
+ auto* disabledGain=dynamic_cast<ml::RotaryParameterControl*>(named(*eqPanel,"Gain not used"));if(!disabledGain||disabledGain->isEnabled())return 92;
+ filterType->setSelectedId(1,juce::sendNotificationSync);if(eqParameters.getUnchecked(49)->getValue()>.01f)return 93;
+ const auto characterBefore=eqParameters.getUnchecked(641)->getValue();click(*character);
+ if(eqParameters.getUnchecked(641)->getValue()<.99f||characterBefore>.01f){std::cerr<<"Spectral EQ Analog character failed to update host state\n";return 86;}
+ click(*character);
  auto* gainControl=dynamic_cast<ml::RotaryParameterControl*>(named(*eqPanel,"Band 01 Gain"));if(!gainControl)return 77;
  auto* hostGain=eqParameters.getUnchecked(1);const auto gainBefore=hostGain->getValue();const auto gainPoint=gainControl->getLocalBounds().toFloat().getCentre();
  gainControl->mouseDown(mouse(*gainControl,juce::ModifierKeys::leftButtonModifier,gainPoint));

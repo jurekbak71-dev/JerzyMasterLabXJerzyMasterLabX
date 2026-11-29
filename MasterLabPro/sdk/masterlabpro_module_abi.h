@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 #define MLP_ABI_MAJOR 1u
-#define MLP_ABI_MINOR 0u
-#define MLP_MAX_PARAMETERS 64u
+#define MLP_ABI_MINOR 1u
+#define MLP_MAX_PARAMETERS 66u
 
 #if defined(_WIN32)
 # define MLP_CALL __cdecl

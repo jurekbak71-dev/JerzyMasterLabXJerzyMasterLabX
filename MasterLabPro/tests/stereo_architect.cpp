@@ -15,7 +15,7 @@ int main(int argc,char** argv){
  const auto& api=*library.api();
  const auto read=library.dynamics();
  auto verify=[&]{
-  if(!read||api.get_latency_samples(instance)!=0){std::cerr<<"initial telemetry/latency check failed\n";return false;}
+  if(!read||api.get_latency_samples(instance)!=0||api.get_descriptor()->parameter_count!=28){std::cerr<<"initial telemetry/latency/parameter-count check failed\n";return false;}
   std::array<float,511> l{},r{};
   float* channels[]{l.data(),r.data()};
   for(double rate:{44100.,48000.,96000.,192000.})for(uint32_t block:{17u,128u,511u}){
@@ -44,7 +44,7 @@ int main(int argc,char** argv){
    if(api.process(instance,&context)!=MLP_OK||l[block-1]!=.45f||r[0]!=-.15f){std::cerr<<"bypass process mismatch\n";return false;}
    if(api.set_parameter(instance,14,0)!=MLP_OK){std::cerr<<"bypass reset parameter failed\n";return false;}
   }
-  if(api.set_parameter(instance,8,60)!=MLP_OK||api.set_parameter(instance,9,250)!=MLP_OK||
+  if(api.set_parameter(instance,8,120)!=MLP_OK||api.set_parameter(instance,9,400)!=MLP_OK||
      api.prepare(instance,48000,128,2)!=MLP_OK){std::cerr<<"crossover setup failed\n";return false;}
   for(uint32_t id=1;id<=7;++id)if(api.set_parameter(instance,id,id==1?0:100)!=MLP_OK)return false;
   auto sideRatio=[&](double hz){
@@ -59,10 +59,19 @@ int main(int argc,char** argv){
    return std::sqrt(sum/input);
   };
   const double bass=sideRatio(30),treble=sideRatio(8000);
-  if(bass<.43||bass>.47||treble<.99||treble>1.01){std::cerr<<"width-0 probe failed "<<bass<<" "<<treble<<'\n';return false;}
+  if(bass>.26||treble<.99||treble>1.01){std::cerr<<"strong low mono probe failed "<<bass<<" "<<treble<<'\n';return false;}
   const float correlation=std::bit_cast<float>(uint32_t(read(instance,0)));
   if(std::abs(correlation+1)>1e-5f){std::cerr<<"correlation mismatch "<<correlation<<'\n';return false;}
   std::cout<<"SUB width 0%: side gain at 30 Hz = "<<bass<<", at 8 kHz = "<<treble<<'\n';
+  auto lowBandRatio=[&]{
+   if(api.prepare(instance,48000,128,2)!=MLP_OK)return -1.;
+   for(uint32_t id=1;id<=7;++id)if(api.set_parameter(instance,id,id==2?0.:100.)!=MLP_OK)return -1.;
+   if(api.set_parameter(instance,8,120)!=MLP_OK||api.set_parameter(instance,9,400)!=MLP_OK)return -1.;api.reset(instance);double sum=0,input=0;MlpProcessContext context{sizeof(context),128,2,0,channels};
+   for(int block=0;block<160;++block){for(int i=0;i<128;++i){l[i]=float(.2*std::sin(2*std::numbers::pi*150.*double(block*128+i)/48000.));r[i]=-l[i];}if(api.process(instance,&context)!=MLP_OK)return -1.;if(block>=60)for(int i=0;i<128;++i){sum+=l[i]*l[i];input+=.04;}}
+   return std::sqrt(sum/input);
+  };
+  const auto low=lowBandRatio();std::cout<<"LOW width 0%: side gain at 150 Hz = "<<low<<'\n';
+  if(!std::isfinite(low)||low>.5)return false;
   auto modeRatio=[&](int mode,bool enabled,double width=200.){
    if(api.prepare(instance,48000,128,2)!=MLP_OK)return -1.;
    for(uint32_t id=1;id<=7;++id)if(api.set_parameter(instance,id,width)!=MLP_OK)return -1.;
@@ -158,11 +167,22 @@ int main(int argc,char** argv){
    if(block>=60)for(int i=0;i<128;++i){const double mid=.5*(l[i]+r[i]),side=.5*(l[i]-r[i]);monoMid+=mid*mid;monoSide+=side*side;}
   }
   if(std::sqrt(monoSide/monoMid)>1e-7)return false;
+  if(api.set_parameter(instance,28,1)!=MLP_OK||api.prepare(instance,48000,128,2)!=MLP_OK)return false;
+  for(uint32_t id=1;id<=7;++id)if(api.set_parameter(instance,id,200)!=MLP_OK)return false;
+  api.reset(instance);double foldError=0,foldSignal=0;MlpProcessContext foldContext{sizeof(foldContext),128,2,0,channels};
+  for(int block=0;block<100;++block){
+   for(int i=0;i<128;++i){const auto phase=2*std::numbers::pi*997.*double(block*128+i)/48000.;l[i]=float(.2*std::sin(phase));r[i]=float(.1*std::sin(phase+.4));}
+   if(api.process(instance,&foldContext)!=MLP_OK)return false;
+   if(block>=60)for(int i=0;i<128;++i){foldError+=(l[i]-r[i])*(l[i]-r[i]);foldSignal+=l[i]*l[i]+r[i]*r[i];}
+  }
+  if(foldError>foldSignal*1e-10){std::cerr<<"Mono Compatibility did not produce dual-mono output\n";return false;}
   if(api.set_parameter(instance,8,15000)!=MLP_OK)return false;
   std::array<uint8_t,128> state{};uint32_t written=0;
   if(api.save_state(instance,state.data(),uint32_t(state.size()),&written)!=MLP_OK)return false;
-  if(written!=112||api.set_parameter(instance,8,100)!=MLP_OK||api.set_parameter(instance,15,0)!=MLP_OK||
+  if(written!=116||api.set_parameter(instance,8,100)!=MLP_OK||api.set_parameter(instance,15,0)!=MLP_OK||
      api.load_state(instance,state.data(),written)!=MLP_OK)return false;
+  if(api.set_parameter(instance,28,1)!=MLP_OK||api.load_state(instance,state.data(),112)!=MLP_OK)return false;
+  double migratedMono=1;if(api.get_parameter(instance,28,&migratedMono)!=MLP_OK||migratedMono!=0)return false;
   double restored=0;if(api.get_parameter(instance,8,&restored)!=MLP_OK||restored!=15000)return false;
   std::array<uint8_t,60> legacy{};
   const auto write=[&](size_t position,uint32_t value){for(unsigned byte=0;byte<4;++byte)legacy[position+byte]=uint8_t(value>>(8*byte));};

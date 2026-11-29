@@ -14,6 +14,7 @@ public:
  explicit StudioButton(const juce::String& text):juce::TextButton(text){}
  void setAccent(juce::Colour value){accent=value;repaint();}
  void setIndicator(juce::Colour value){indicator=value;alwaysLit=true;repaint();}
+ juce::Colour indicatorColour()const noexcept{return indicator;}
  void loadSkins(const juce::File& root){
   const char* states[]{"button_off.png","button_on.png","button_hover.png","button_pressed.png"};
   for(size_t i=0;i<skins.size();++i)skins[i]=juce::ImageFileFormat::loadFrom(root.getChildFile("approved/01_controls").getChildFile(states[i]));

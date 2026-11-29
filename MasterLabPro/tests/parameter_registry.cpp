@@ -1,6 +1,6 @@
 #include "ParameterRegistry.h"
 #include <cassert>
-int main(){MlpParameterDescriptor p[]{
+int main(){static_assert(ml::ParameterRegistry::hostIndex(0,64)==640&&ml::ParameterRegistry::hostIndex(0,65)==641&&ml::ParameterRegistry::hostIndex(9,65)==659);MlpParameterDescriptor p[]{
  {sizeof(MlpParameterDescriptor),7,MLP_PARAMETER_AUTOMATABLE,0,"Gain","dB",-24,24,0,0,.01,5},
  {sizeof(MlpParameterDescriptor),9,0,0,"Mode","",0,2,0,0,1,0}};
  MlpModuleDescriptor d{sizeof(d),1,0,1,2,3,0,1,2,2,0,"x","x","x",p};ml::ParameterRegistry r;

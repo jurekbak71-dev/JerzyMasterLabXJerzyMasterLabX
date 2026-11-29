@@ -1,5 +1,6 @@
 #include "../sdk/masterlabpro_module_abi.h"
 #include "../sdk/masterlabpro_spectral_eq.h"
+#include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -12,6 +13,8 @@ namespace {
 constexpr uint32_t bandCount=MLP_SPECTRAL_EQ_BAND_COUNT;
 constexpr uint32_t parameterCount=MLP_SPECTRAL_EQ_PARAMETER_COUNT;
 constexpr uint32_t modeIndex=MLP_SPECTRAL_EQ_MODE_PARAMETER-1;
+constexpr uint32_t characterIndex=MLP_SPECTRAL_EQ_CHARACTER_PARAMETER-1;
+constexpr uint32_t firstTypeIndex=MLP_SPECTRAL_EQ_FIRST_FILTER_TYPE_PARAMETER-1;
 
 constexpr std::array<double,bandCount> defaultFrequencies{
  25.,40.,63.,100.,160.,250.,400.,630.,1000.,1600.,2500.,4000.,6300.,10000.,14000.,18000.
@@ -32,6 +35,12 @@ constexpr std::array<const char*,bandCount> qNames{
  "Band 07 Q","Band 08 Q","Band 09 Q","Band 10 Q","Band 11 Q","Band 12 Q",
  "Band 13 Q","Band 14 Q","Band 15 Q","Band 16 Q"
 };
+constexpr std::array<const char*,bandCount> typeNames{
+ "Band 01 Filter Type","Band 02 Filter Type","Band 03 Filter Type","Band 04 Filter Type",
+ "Band 05 Filter Type","Band 06 Filter Type","Band 07 Filter Type","Band 08 Filter Type",
+ "Band 09 Filter Type","Band 10 Filter Type","Band 11 Filter Type","Band 12 Filter Type",
+ "Band 13 Filter Type","Band 14 Filter Type","Band 15 Filter Type","Band 16 Filter Type"
+};
 
 constexpr auto makeParameters(){
  std::array<MlpParameterDescriptor,parameterCount> result{};
@@ -46,6 +55,11 @@ constexpr auto makeParameters(){
  }
  result[modeIndex]={sizeof(MlpParameterDescriptor),MLP_SPECTRAL_EQ_MODE_PARAMETER,
   MLP_PARAMETER_AUTOMATABLE|MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM,0,"Channel Mode","",0.,2.,0.,0.,1.,10.};
+ for(uint32_t band=0;band<bandCount;++band)
+  result[firstTypeIndex+band]={sizeof(MlpParameterDescriptor),firstTypeIndex+band+1,
+   MLP_PARAMETER_AUTOMATABLE|MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM,0,typeNames[band],"",0.,5.,0.,0.,1.,10.};
+ result[characterIndex]={sizeof(MlpParameterDescriptor),MLP_SPECTRAL_EQ_CHARACTER_PARAMETER,
+  MLP_PARAMETER_AUTOMATABLE|MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM,0,"EQ Character","",0.,1.,0.,0.,1.,10.};
  return result;
 }
 constexpr auto parameters=makeParameters();
@@ -56,25 +70,16 @@ constexpr MlpModuleDescriptor descriptor{
   1,2,parameterCount,0,"Spectral EQ","Sixteen-band static minimum-phase parametric equalizer with M/S routing","Equalizer",parameters.data()
 };
 constexpr uint32_t stateBytes=4+4*parameterCount;
-constexpr double pi=3.1415926535897932384626433832795;
-
+constexpr uint32_t legacyStateBytes=4+4*49;
 float clean(float value) noexcept {
  return std::isfinite(value)?std::clamp(value,-16.f,16.f):0.f;
 }
 
 struct Biquad {
  double b0=1.,b1=0.,b2=0.,a1=0.,a2=0.,z1=0.,z2=0.;
- void setPeak(double rate,double frequency,double gainDb,double q) noexcept {
-  const double hz=std::clamp(frequency,20.,std::min(20000.,rate*.45));
-  const double quality=std::clamp(q,.1,12.);
-  const double amplitude=std::pow(10.,std::clamp(gainDb,-18.,18.)/40.);
-  const double omega=2.*pi*hz/rate,cosine=std::cos(omega),alpha=std::sin(omega)/(2.*quality);
-  const double scale=1.+alpha/amplitude;
-  b0=(1.+alpha*amplitude)/scale;
-  b1=(-2.*cosine)/scale;
-  b2=(1.-alpha*amplitude)/scale;
-  a1=b1;
-  a2=(1.-alpha/amplitude)/scale;
+ void configure(double rate,double frequency,double gainDb,double q,int type,int character) noexcept {
+  const auto c=mlp::spectral_eq::design(rate,frequency,gainDb,q,type,character);
+  b0=c.b0;b1=c.b1;b2=c.b2;a1=c.a1;a2=c.a2;
  }
  float process(float input) noexcept {
   const double output=b0*input+z1;
@@ -102,11 +107,11 @@ struct MlpInstance {
   for(uint32_t mode=0;mode<3;++mode)for(uint32_t band=0;band<bandCount;++band){
    const auto frequency=defaultFrequencies[band];
    for(uint32_t channel=0;channel<2;++channel){
-    filters[mode][channel][band].setPeak(sampleRate,frequency,0.,.7071067811865476);
+    filters[mode][channel][band].configure(sampleRate,frequency,0.,.7071067811865476,MLP_SPECTRAL_EQ_BELL,false);
    }
   }
-  for(uint32_t i=0;i<bandCount;++i){values[i*3]=float(defaultFrequencies[i]);values[i*3+1]=0.f;values[i*3+2]=.70710678f;}
-  values[modeIndex]=0.f;
+  for(uint32_t i=0;i<bandCount;++i){values[i*3]=float(defaultFrequencies[i]);values[i*3+1]=0.f;values[i*3+2]=.70710678f;values[firstTypeIndex+i]=0.f;}
+  values[modeIndex]=0.f;values[characterIndex]=0.f;
  }
 };
 
@@ -121,7 +126,7 @@ void MLP_CALL destroy(MlpInstance* instance){delete instance;}
 void clearRuntime(MlpInstance& instance) noexcept {
  for(auto& mode:instance.filters)for(auto& channel:mode)for(auto& filter:channel)filter.clear();
  instance.modeMix={};instance.modeTarget={};
- const auto mode=uint32_t(std::clamp(std::lround(instance.targets[modeIndex].load(std::memory_order_relaxed)),0l,2l));
+  const auto mode=uint32_t(std::clamp(std::lround(instance.targets[modeIndex].load(std::memory_order_relaxed)),0l,2l));
  instance.modeMix[mode]=1.f;instance.modeTarget[mode]=1.f;
  for(uint32_t i=0;i<parameterCount;++i)instance.values[i]=instance.targets[i].load(std::memory_order_relaxed);
 }
@@ -134,8 +139,10 @@ MlpResult MLP_CALL prepare(MlpInstance* instance,double rate,uint32_t frames,uin
  instance->modeSmoothing=float(-std::expm1(-1./(rate*.01)));
  for(uint32_t mode=0;mode<3;++mode)for(uint32_t band=0;band<bandCount;++band){
   const auto index=band*3;const float frequency=instance->targets[index].load(std::memory_order_relaxed);
-  const float q=instance->targets[index+2].load(std::memory_order_relaxed);
-  for(uint32_t channel=0;channel<2;++channel)instance->filters[mode][channel][band].setPeak(rate,frequency,0.,q);
+  const float gain=instance->targets[index+1].load(std::memory_order_relaxed),q=instance->targets[index+2].load(std::memory_order_relaxed);
+  const int type=int(std::lround(instance->targets[firstTypeIndex+band].load(std::memory_order_relaxed)));
+  const bool analog=std::lround(instance->targets[characterIndex].load(std::memory_order_relaxed))>=1;
+  for(uint32_t channel=0;channel<2;++channel)instance->filters[mode][channel][band].configure(rate,frequency,gain,q,type,analog);
  }
  clearRuntime(*instance);
  return MLP_OK;
@@ -169,7 +176,7 @@ MlpResult MLP_CALL process(MlpInstance* instance,const MlpProcessContext* contex
  instance->modeTarget={};instance->modeTarget[requestedMode]=1.f;
  for(uint32_t sample=0;sample<context->frames;++sample){
   for(uint32_t i=0;i<parameterCount;++i){
-   const float next=std::lerp(instance->values[i],target[i],instance->parameterSmoothing);
+   const float next=(parameters[i].flags&MLP_PARAMETER_INTEGER)?target[i]:std::lerp(instance->values[i],target[i],instance->parameterSmoothing);
    instance->values[i]=(next==instance->values[i]||std::abs(next-target[i])<1e-6f*std::max(1.f,std::abs(target[i])))?target[i]:next;
   }
   for(uint32_t mode=0;mode<3;++mode)instance->modeMix[mode]+=instance->modeSmoothing*(instance->modeTarget[mode]-instance->modeMix[mode]);
@@ -181,8 +188,10 @@ MlpResult MLP_CALL process(MlpInstance* instance,const MlpProcessContext* contex
   for(uint32_t mode=0;mode<3;++mode)for(uint32_t band=0;band<bandCount;++band){
    const uint32_t index=band*3;
    if(refreshCoefficients){
+    const int type=int(std::lround(instance->values[firstTypeIndex+band]));
+    const bool analog=std::lround(instance->values[characterIndex])>=1;
     for(uint32_t channel=0;channel<(mode==0?2u:1u);++channel)
-     instance->filters[mode][channel][band].setPeak(instance->sampleRate,instance->values[index],instance->values[index+1],instance->values[index+2]);
+     instance->filters[mode][channel][band].configure(instance->sampleRate,instance->values[index],instance->values[index+1],instance->values[index+2],type,analog);
    }
   }
   filtered[0][0]=runChain(*instance,0,0,left);
@@ -215,12 +224,14 @@ MlpResult MLP_CALL saveState(const MlpInstance* instance,void* destination,uint3
  return MLP_OK;
 }
 MlpResult MLP_CALL loadState(MlpInstance* instance,const void* source,uint32_t bytes){
- if(!instance||!source||bytes!=stateBytes)return MLP_ERROR_ARGUMENT;
+ if(!instance||!source||(bytes!=stateBytes&&bytes!=legacyStateBytes))return MLP_ERROR_ARGUMENT;
  const auto* input=static_cast<const uint8_t*>(source);
  const auto read=[&](uint32_t offset){uint32_t value=0;for(uint32_t byte=0;byte<4;++byte)value|=uint32_t(input[offset+byte])<<(byte*8);return value;};
  if(read(0)!=0x31514553u)return MLP_ERROR_STATE;
  std::array<float,parameterCount> values{};
- for(uint32_t i=0;i<parameterCount;++i){
+ for(uint32_t i=0;i<parameterCount;++i)values[i]=float(parameters[i].default_value);
+ const uint32_t count=bytes==legacyStateBytes?49u:parameterCount;
+ for(uint32_t i=0;i<count;++i){
   values[i]=std::bit_cast<float>(read(4+4*i));
   if(!std::isfinite(values[i])||values[i]<parameters[i].minimum||values[i]>parameters[i].maximum)return MLP_ERROR_STATE;
   if((parameters[i].flags&MLP_PARAMETER_INTEGER)&&std::round(values[i])!=values[i])return MLP_ERROR_STATE;

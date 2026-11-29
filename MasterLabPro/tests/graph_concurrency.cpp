@@ -20,7 +20,7 @@
 #endif
 static std::filesystem::path module(const char* n){return std::filesystem::path(TEST_MODULE_DIRECTORY)/(std::string(TEST_SHARED_PREFIX)+n+TEST_SHARED_SUFFIX);}
 int main(){std::string error;ml::ModuleLibrary gain,delay;assert(gain.open(module("mlp_gain"),TEST_MODULE_DIRECTORY,error));assert(delay.open(module("mlp_delay"),TEST_MODULE_DIRECTORY,error));auto* g=gain.create(error);auto* d=delay.create(error);assert(g&&d);assert(gain.api()->prepare(g,48000,64,2)==MLP_OK);assert(delay.api()->prepare(d,48000,64,2)==MLP_OK);ml::ModularGraph graph;graph.prepare(64);
- std::array<std::atomic<float>,640> automation{};auto read=[](const void* context,uint32_t index)noexcept{return (*static_cast<const std::array<std::atomic<float>,640>*>(context))[index].load(std::memory_order_relaxed);};
+ std::array<std::atomic<float>,ml::ParameterRegistry::hostParameterCount> automation{};auto read=[](const void* context,uint32_t index)noexcept{return (*static_cast<const std::array<std::atomic<float>,ml::ParameterRegistry::hostParameterCount>*>(context))[index].load(std::memory_order_relaxed);};
  ml::GraphSnapshot a;a.count=2;a.nodes[0]={1,gain.api(),g,false};a.nodes[1]={2,delay.api(),d,false};a.nodes[0].descriptor=gain.api()->get_descriptor();a.nodes[0].lane=0;a.nodes[0].automationContext=&automation;a.nodes[0].readAutomation=read;
  a.nodes[1].descriptor=delay.api()->get_descriptor();a.nodes[1].lane=1;a.nodes[1].automationContext=&automation;a.nodes[1].readAutomation=read;
  ml::GraphSnapshot b=a;std::swap(b.nodes[0],b.nodes[1]);

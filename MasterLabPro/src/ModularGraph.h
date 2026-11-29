@@ -1,5 +1,6 @@
 #pragma once
 #include "../sdk/masterlabpro_module_abi.h"
+#include "ParameterRegistry.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -50,7 +51,7 @@ class ModularGraph{
 public:
  bool submit(const GraphSnapshot& graph)noexcept{
   if(graph.count>graph.nodes.size())return false;
-  for(uint32_t i=0;i<graph.count;++i){const auto& n=graph.nodes[i];if(!n.instanceId||!n.api||!n.instance||!n.api->process)return false;if(n.readAutomation&&(!n.descriptor||n.descriptor->parameter_count>64||n.lane>=10||!n.api->set_parameter))return false;for(uint32_t j=0;j<i;++j)if(graph.nodes[j].instanceId==n.instanceId)return false;}
+  for(uint32_t i=0;i<graph.count;++i){const auto& n=graph.nodes[i];if(!n.instanceId||!n.api||!n.instance||!n.api->process)return false;if(n.readAutomation&&(!n.descriptor||n.descriptor->parameter_count>ParameterRegistry::parametersPerLane||n.lane>=ParameterRegistry::lanes||!n.api->set_parameter))return false;for(uint32_t j=0;j<i;++j)if(graph.nodes[j].instanceId==n.instanceId)return false;}
   if(!incoming.push(graph)){queueOverloads.fetch_add(1,std::memory_order_relaxed);return false;}return true;
  }
  void installWhenStopped(const GraphSnapshot& snapshot)noexcept{resetWhenStopped();active=snapshot;activeRevision.store(active.revision,std::memory_order_release);refreshLatency();}
@@ -63,7 +64,7 @@ public:
   const auto started=std::chrono::steady_clock::now();
   GraphSnapshot next;
   if(phase==Phase::running&&retired.canPush()&&incoming.pop(next)){pending=next;phase=Phase::fadeOutGraph;transition=0;}
-  for(uint32_t i=0;i<active.count;++i){const auto& n=active.nodes[i];if(n.readAutomation&&n.descriptor&&n.lane<10){for(uint32_t p=0;p<n.descriptor->parameter_count;++p){const auto& d=n.descriptor->parameters[p];n.api->set_parameter(n.instance,d.id,automationValue(d,n.readAutomation(n.automationContext,n.lane*64+p)));}}}
+  for(uint32_t i=0;i<active.count;++i){const auto& n=active.nodes[i];if(n.readAutomation&&n.descriptor&&n.lane<ParameterRegistry::lanes){for(uint32_t p=0;p<n.descriptor->parameter_count;++p){const auto& d=n.descriptor->parameters[p];n.api->set_parameter(n.instance,d.id,automationValue(d,n.readAutomation(n.automationContext,ParameterRegistry::hostIndex(n.lane,p))));}}}
   if(phase==Phase::running){const auto reported=reportedLatency();if(reported!=latency.load(std::memory_order_relaxed)){pendingLatency=reported;phase=Phase::fadeOutLatency;transition=0;}}
   for(uint32_t i=0;i<frames;++i){before[0][i]=std::isfinite(left[i])?left[i]:0.f;before[1][i]=right&&std::isfinite(right[i])?right[i]:before[0][i];left[i]=before[0][i];if(right)right[i]=before[1][i];}
   float* channels[]{left,right?right:left};MlpProcessContext context{sizeof(context),frames,right?2u:1u,0,channels};

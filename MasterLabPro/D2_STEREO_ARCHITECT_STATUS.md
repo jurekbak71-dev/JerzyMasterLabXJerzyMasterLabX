@@ -62,3 +62,9 @@ The variation reflects the existing first-order crossover overlap and phase resp
 - Stereoize is a simple all-pass-derived decorrelator, not a reproduction of a commercial processor. Its sound requires level-matched listening; no listening claim is made here.
 - GUI interaction regression compiled but could not be run locally because the environment has no display server. Windows CI must verify the current commit. No latest D2 Windows installer, pluginval result, rendered 100/150/200% image set, or FL Studio test exists yet.
 - Input Compressor independence validation, Spectral EQ, Dynamic EQ, full visual redesign, benchmarks dedicated to Stereo Architect, and full D2–D4 acceptance remain outstanding.
+
+## Follow-on correction (2026-11-29)
+
+- Parameter 27 was renamed `Stereoize Compatibility` without changing its ID or range; it only reduces the Mid-derived Stereoize contribution. Parameter 28 `Mono Compatibility` is a separate binary, automatable output monitor: ON folds the processed output to dual mono, OFF preserves stereo. Its UI is labelled `MONO ON/OFF`; ON is green and OFF is red. Existing states of 27 parameters load with the new monitor disabled.
+- The six default band crossover frequencies now start at 120, 400, 900, 2500, 5000 and 9000 Hz, strengthening SUB/LOW attenuation relative to the prior 60/250 Hz lower splits. This is still a first-order crossover bank, not a steep brick-wall bass mono processor.
+- Current Linux Release measurements from `masterlabpro_stereo_test`: with SUB width at 0%, Side gain is 0.24032 at 30 Hz and 0.999907 at 8 kHz; with LOW width at 0%, Side gain is 0.380114 at 150 Hz. These are electrical sine measurements, not listening tests. Full suite: 26/26 CTest cases passed; native plugin editor regression and stereo DSP test passed. No Windows or FL Studio verification was run for this follow-on.
