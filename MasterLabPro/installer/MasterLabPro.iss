@@ -24,3 +24,4 @@ Source: "..\..\build-masterlabpro\Release\mlp_delay.dll"; DestDir: "{commonappda
 Source: "..\..\build-masterlabpro\Release\mlp_z_input_compressor.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion
 Source: "..\..\build-masterlabpro\Release\mlp_z_stereo_architect.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion
 Source: "..\..\build-masterlabpro\Release\mlp_z_spectral_eq.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion
+Source: "..\..\build-masterlabpro\Release\mlp_z_dynamic_eq.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion

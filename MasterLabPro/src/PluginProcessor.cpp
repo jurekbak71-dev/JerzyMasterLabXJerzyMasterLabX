@@ -13,6 +13,7 @@
 #include "../sdk/StereoArchitectSettings.h"
 #include "../sdk/masterlabpro_spectral_eq.h"
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
+#include "../sdk/masterlabpro_dynamic_eq.h"
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include <bit>
 #include <array>
@@ -74,7 +75,7 @@ public:
  const juce::File& dataRoot()const noexcept{return dataDirectory;}
  RackOrder editorOrder(){const std::lock_guard<std::mutex> lock(controlMutex);return order;}
  struct EditorParameterInfo{juce::AudioParameterFloat* parameter;float neutral;juce::String name,unit;double minimum,maximum,step;uint32_t flags;};
- struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false;};
+ struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false;};
  std::optional<EditorModuleInfo> editorModule(uint64_t id){
   if(!id)return std::nullopt;
   const std::lock_guard<std::mutex> lock(controlMutex);const auto* d=host->descriptor(id);const auto lane=host->automationLane(id);
@@ -83,6 +84,7 @@ public:
   result.compressor=d->type_id_hi==MLP_INPUT_COMPRESSOR_HI&&d->type_id_lo==MLP_INPUT_COMPRESSOR_LO&&d->parameter_count==46;
   result.stereo=d->type_id_hi==stereoTypeHi&&d->type_id_lo==stereoTypeLo&&d->parameter_count>=14;
   result.spectralEq=d->type_id_hi==MLP_SPECTRAL_EQ_TYPE_HI&&d->type_id_lo==MLP_SPECTRAL_EQ_TYPE_LO&&d->parameter_count==MLP_SPECTRAL_EQ_PARAMETER_COUNT;
+  result.dynamicEq=d->type_id_hi==MLP_DYNAMIC_EQ_TYPE_HI&&d->type_id_lo==MLP_DYNAMIC_EQ_TYPE_LO&&d->parameter_count==MLP_DYNAMIC_EQ_PARAMETER_COUNT;
   for(uint32_t i=0;i<d->parameter_count;++i){const auto& v=d->parameters[i];result.parameters.push_back({params[ParameterRegistry::hostIndex(lane,i)],float(normalize(v,v.neutral_value)),juce::String::fromUTF8(v.name),juce::String::fromUTF8(v.unit?v.unit:""),v.minimum,v.maximum,v.step,v.flags});}
   return result;
  }
@@ -115,6 +117,7 @@ public:
  bool readAnalysis(AnalysisFrame& f){const std::lock_guard<std::mutex> lock(controlMutex);return host->pollAnalysis(f);}
  float gainReduction(uint64_t id,uint32_t band){const std::lock_guard<std::mutex> lock(controlMutex);return host->gainReduction(id,band);}
  uint64_t moduleDynamics(uint64_t id,uint32_t band){const std::lock_guard<std::mutex> lock(controlMutex);return host->moduleDynamics(id,band);}
+ float dynamicEqActivity(uint64_t id,uint32_t band){const std::lock_guard<std::mutex> lock(controlMutex);return host->dynamicEqActivity(id,band);}
  uint64_t editorEpoch()const noexcept{return epoch.load();}
 
  void getStateInformation(juce::MemoryBlock& dest) override{
@@ -594,6 +597,56 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   juce::Rectangle<float> plot{};std::optional<size_t> dragIndex;size_t selectedBand=0;bool focused=false;std::function<void(bool)> onFocus;
   AnalysisHistory moduleHistory;double analyzerRate=44100.;bool haveSpectrum=false;
  };
+ class DynamicEqPanel final:public juce::Component,private juce::Timer {
+  class BandButton final:public StudioButton {
+  public:
+   std::function<void()> onDoubleClick;
+   void mouseDoubleClick(const juce::MouseEvent& event)override{if(onDoubleClick)onDoubleClick();else StudioButton::mouseDoubleClick(event);}
+  };
+  static constexpr size_t bandCount=MLP_DYNAMIC_EQ_BAND_COUNT;
+  static constexpr std::array<float,bandCount> defaultFrequencies{150.f,2500.f,7500.f,100.f,400.f,1200.f,4500.f,11000.f};
+ public:
+  DynamicEqPanel(PluginProcessor& processor,uint64_t id,PluginProcessor::EditorModuleInfo descriptor,juce::Image metal,juce::Image indicator,std::function<void()> remove,std::function<void(bool)> focus)
+   :p(processor),instance(id),info(std::move(descriptor)),cap(std::move(metal)),pointer(std::move(indicator)),onFocus(std::move(focus)){
+   setName("Dynamic EQ Panel");title.setText("DYNAMIC EQ / EIGHT BANDS",juce::dontSendNotification);title.setColour(juce::Label::textColourId,juce::Colour(0xffd2dce1));addAndMakeVisible(title);
+   focusButton.setName("Dynamic EQ Module Focus");focusButton.loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(focusButton);focusButton.onClick=[this]{setFocused(!focused);};
+   removeButton.setName("Dynamic EQ Remove");addAndMakeVisible(removeButton);removeButton.onClick=std::move(remove);
+   curveHint.setName("Dynamic EQ Spectrum Status");curveHint.setText("SPECTRUM WAITING   |   measured band correction   |   target controls below",juce::dontSendNotification);curveHint.setColour(juce::Label::textColourId,juce::Colour(0xff9fb0bb));addAndMakeVisible(curveHint);
+   for(size_t i=0;i<bands.size();++i){auto& button=bands[i];button.setButtonText(juce::String(int(i+1)).paddedLeft('0',2));button.setName("Dynamic EQ Band "+juce::String(int(i+1)).paddedLeft('0',2));button.setAccent(bandAccent(int(i)));button.setClickingTogglesState(true);button.onClick=[this,i]{selectBand(i);};button.onDoubleClick=[this,i]{selectBand(i);toggleBand(i);};button.loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(button);}
+   rebuildControls();updateBandIndicators();p.analysisSource(id,true,false);
+   startTimerHz(30);
+  }
+  ~DynamicEqPanel()override{stopTimer();p.analysisSource(0,false,false);}
+  void setFocused(bool value){focused=value;focusButton.setButtonText(focused?"EXIT FOCUS":"MODULE FOCUS");focusButton.setIndicator(focused?juce::Colour(0xffe3ad60):juce::Colour(0xff59656d));if(onFocus)onFocus(focused);}
+  void acceptAnalysis(const AnalysisFrame& frame){if(!history.accept(frame))return;sampleRate=frame.sampleRate;haveSpectrum=true;curveHint.setText("SPECTRUM LIVE   |   measured band correction   |   target controls below",juce::dontSendNotification);repaint();}
+  void resized()override{
+   auto area=getLocalBounds().reduced(8,5);auto header=area.removeFromTop(26);removeButton.setBounds(header.removeFromRight(100).reduced(2,1));focusButton.setBounds(header.removeFromRight(118).reduced(2,1));title.setBounds(header);
+   auto row=area.removeFromTop(27);for(size_t i=0;i<bands.size();++i){const int x=row.getX()+row.getWidth()*int(i)/int(bands.size()),right=row.getX()+row.getWidth()*int(i+1)/int(bands.size());bands[i].setBounds(x,row.getY(),right-x,row.getHeight());}
+   area.removeFromBottom(18);auto controls=area.removeFromBottom(juce::jlimit(96,154,area.getHeight()*38/100));for(size_t i=0;i<bandKnobs.size();++i){const int left=controls.getX()+controls.getWidth()*int(i)/int(bandKnobs.size()),right=controls.getX()+controls.getWidth()*int(i+1)/int(bandKnobs.size());bandKnobs[i]->setBounds(left,controls.getY(),right-left-3,controls.getHeight());}plot=area.reduced(2,2).toFloat();curveHint.setBounds(getLocalBounds().removeFromBottom(18).reduced(10,0));
+  }
+  void paint(juce::Graphics& g)override{
+   displayFrame(g,plot);auto graph=plot.reduced(43,17).withTrimmedBottom(15);if(graph.getWidth()<10||graph.getHeight()<10)return;
+   const auto ySpectrum=[&](float db){return graph.getBottom()-graph.getHeight()*juce::jlimit(0.f,1.f,(db+96.f)/96.f);};
+   for(int db=-96;db<=0;db+=24){const float y=ySpectrum(float(db));g.setColour(db==0?juce::Colour(0xff657985):juce::Colour(0xff263844));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(8.f));g.drawFittedText(juce::String(db),juce::Rectangle<int>(int(plot.getX()+1),int(y)-5,34,10),juce::Justification::centredRight,1,.7f);}
+   constexpr std::array<float,10> ticks{20,50,100,200,500,1000,2000,5000,10000,20000};for(float hz:ticks){const float x=xAt(graph,hz);g.setColour(juce::Colour(0xff243642));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xff9aabb5));g.drawFittedText(hz>=1000?juce::String(hz/1000,0)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+2),40,12),juce::Justification::centred,1,.7f);}
+   if(haveSpectrum){const double rate=std::max(8000.,sampleRate),hi=std::min(20000.,rate*.5);std::array<juce::Path,2> paths;constexpr int points=400;for(int i=0;i<points;++i){const double hz=20.*std::pow(hi/20.,double(i)/(points-1));const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<2;++stream){const juce::Point<float> point{x,ySpectrum(history.spectra[stream][bin])};if(i==0)paths[stream].startNewSubPath(point);else paths[stream].lineTo(point);}}auto fill=paths[1];fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();g.setColour(juce::Colour(0xff73d6ac).withAlpha(.08f));g.fillPath(fill);g.setColour(juce::Colour(0xff58bde8).withAlpha(.9f));g.strokePath(paths[0],juce::PathStrokeType(1.25f));g.setColour(juce::Colour(0xff73d6ac).withAlpha(.95f));g.strokePath(paths[1],juce::PathStrokeType(1.5f));}
+   else{g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(11.f));g.drawFittedText("WAITING FOR DYNAMIC EQ AUDIO",graph.toNearestInt(),juce::Justification::centred,1);}
+   const auto zeroY=graph.getBottom()-graph.getHeight()*.5f;juce::Path action;for(size_t band=0;band<bandCount;++band){const float hz=physical(info.parameters[band*8]),db=p.dynamicEqActivity(instance,uint32_t(band));const auto point=juce::Point<float>(xAt(graph,hz),zeroY-db*graph.getHeight()/48.f);if(band==0)action.startNewSubPath(point);else action.lineTo(point);const auto color=bandAccent(int(band));g.setColour(color.withAlpha(band==selectedBand?.3f:.16f));g.fillEllipse(juce::Rectangle<float>(band==selectedBand?17.f:12.f,band==selectedBand?17.f:12.f).withCentre(point));g.setColour(color);g.drawEllipse(juce::Rectangle<float>(band==selectedBand?10.f:7.f,band==selectedBand?10.f:7.f).withCentre(point),band==selectedBand?2.f:1.f);}
+   g.setColour(juce::Colour(0xffe3ad60));g.strokePath(action,juce::PathStrokeType(1.5f));auto label=plot.toNearestInt().reduced(8,4).removeFromTop(14);g.setColour(juce::Colour(0xffd5e1e7));g.setFont(juce::FontOptions(9.f,juce::Font::bold));const float correction=p.dynamicEqActivity(instance,uint32_t(selectedBand));g.drawFittedText("IN / OUT  |  LIVE DYNAMIC ACTION  |  BAND "+juce::String(int(selectedBand+1))+"  "+juce::String(correction,2)+" dB",label,juce::Justification::centredLeft,1,.7f);
+   g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xff58bde8));g.drawText("IN",int(graph.getX()+4),int(graph.getY()+3),18,10,juce::Justification::left);g.setColour(juce::Colour(0xff73d6ac));g.drawText("OUT",int(graph.getX()+23),int(graph.getY()+3),25,10,juce::Justification::left);
+  }
+ private:
+  static float physical(const PluginProcessor::EditorParameterInfo& parameter){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;return float(automationValue(d,parameter.parameter->get()));}
+  static void adjust(const PluginProcessor::EditorParameterInfo& parameter,double value){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.flags=parameter.flags;parameter.parameter->setValueNotifyingHost(float(PluginProcessor::normalize(d,value)));}
+  static float xAt(juce::Rectangle<float> graph,float hz){return graph.getX()+graph.getWidth()*std::log(std::clamp(hz,20.f,20000.f)/20.f)/std::log(1000.f);}
+  std::unique_ptr<RotaryParameterControl> makeControl(uint32_t index){const auto parameter=info.parameters[selectedBand*8+index];const auto field=parameter.name.startsWith("Band ")?juce::String("Frequency"):parameter.name;const auto bandNumber=juce::String(int(selectedBand+1)).paddedLeft('0',2),band="BAND "+bandNumber;auto control=std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,bandAccent(int(selectedBand)),band+" / "+field,[parameter](float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.step=parameter.step;d.flags=parameter.flags;const auto value=automationValue(d,normalized);const int decimals=parameter.unit=="Hz"?0:1;return juce::String(value,decimals)+(parameter.unit.isEmpty()?juce::String():" "+parameter.unit);});control->setName("Dynamic EQ Band "+bandNumber+" "+field);return control;}
+  void rebuildControls(){for(auto& control:bandKnobs)removeChildComponent(control.get());bandKnobs.clear();for(uint32_t i=0;i<7;++i)bandKnobs.push_back(makeControl(i));for(auto& control:bandKnobs)addAndMakeVisible(*control);resized();}
+  void selectBand(size_t band){selectedBand=std::min(band,bandCount-1);rebuildControls();updateBandIndicators();repaint();}
+  void toggleBand(size_t band){auto& parameter=info.parameters[band*8+7];const auto current=physical(parameter);parameter.parameter->beginChangeGesture();adjust(parameter,current>.5f?0.:1.);parameter.parameter->endChangeGesture();updateBandIndicators();repaint();}
+  void updateBandIndicators(){for(size_t band=0;band<bandCount;++band){const bool enabled=physical(info.parameters[band*8+7])>.5f;bands[band].setToggleState(band==selectedBand,juce::dontSendNotification);bands[band].setIndicator(enabled?juce::Colours::limegreen:juce::Colours::red);bands[band].setTooltip(enabled?"Enabled — click to select, double-click to turn off":"Disabled — click to select, double-click to turn on");}}
+  void timerCallback()override{updateBandIndicators();repaint();}
+  PluginProcessor& p;uint64_t instance;PluginProcessor::EditorModuleInfo info;juce::Image cap,pointer;juce::Label title,curveHint;std::array<BandButton,bandCount> bands{};StudioButton focusButton{"MODULE FOCUS"},removeButton{"REMOVE"};std::vector<std::unique_ptr<RotaryParameterControl>> bandKnobs;size_t selectedBand=0;bool focused=false;std::function<void(bool)> onFocus;juce::Rectangle<float> plot{};AnalysisHistory history;double sampleRate=44100.;bool haveSpectrum=false;
+ };
  class StereoPanel final:public juce::Component,private juce::Timer {
  public:
   StereoPanel(PluginProcessor& processor,uint64_t id,PluginProcessor::EditorModuleInfo descriptor,std::function<void()> remove)
@@ -861,7 +914,7 @@ private:
  void refresh(){order=p.editorOrder();rack.refreshRack();}
  void sourceChanged(){history.clear();spectralDisplay.clear();rack.setSpectrum({},20000);rack.setHeatmaps({},{},{});p.analysisSource(selected,scope.getToggleState(),delta.getToggleState());}
  void select(uint64_t id){
-  compressorPanel=nullptr;spectralPanel=nullptr;scope.setVisible(true);delta.setVisible(true);
+  compressorPanel=nullptr;spectralPanel=nullptr;dynamicEqPanel=nullptr;scope.setVisible(true);delta.setVisible(true);
   selected=id;rack.setSelection(id);rack.setBandFromController(7);rack.setBandSelectionEnabled(false);auto info=p.editorModule(id);
   if(!info){scope.setToggleState(false,juce::dontSendNotification);scope.setButtonText("GLOBAL");scope.setIndicator(juce::Colour(0xff58bde8));rack.setModuleEditor(nullptr);sourceChanged();return;}
   juce::Component::SafePointer<PluginRackEditor> safe(this);
@@ -881,6 +934,12 @@ private:
     [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);});
    spectralPanel=panel.get();rack.setModuleEditor(std::move(panel),true);spectralPanel->setFocused(true);
   }
+  else if(info->dynamicEq){
+   scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
+   auto panel=std::make_unique<DynamicEqPanel>(p,id,std::move(*info),cap,pointer,std::move(remove),
+    [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);});
+   dynamicEqPanel=panel.get();rack.setModuleEditor(std::move(panel),true);dynamicEqPanel->setFocused(true);
+  }
   else rack.setModuleEditor(std::make_unique<Panel>(*info,cap,pointer,std::move(remove)));
   sourceChanged();
  }
@@ -888,13 +947,13 @@ private:
  void timerCallback()override{
   if(seenEpoch!=p.editorEpoch()){seenEpoch=p.editorEpoch();select(0);refresh();}
   ModuleRackMeters m;for(int i=0;i<7&&p.readMeters(m);++i)rack.setGlobalLevels(m.input,m.output);
-  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);}
+  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);if(accepted&&dynamicEqPanel)dynamicEqPanel->acceptAnalysis(frame);}
   if(!got)return;
   rack.setSpectrum(spectralDisplay.traces(history,1./30.),float(std::min(20000.,history.sampleRate()*.5)));
   auto images=renderSpectralCurtain(history);
   rack.setHeatmaps(images[0],images[1],images[2]);
  }
- PluginProcessor& p;AssetLoader assets;RackOrder order;juce::Image cap,pointer;RackEditor rack;StudioButton scope{"GLOBAL"},delta{"DELTA LISTEN"};CompressorPanel* compressorPanel=nullptr;SpectralEqPanel* spectralPanel=nullptr;uint64_t selected=0,seenEpoch=0;AnalysisHistory history;AnalysisFrame frame;SpectralDisplay spectralDisplay;
+ PluginProcessor& p;AssetLoader assets;RackOrder order;juce::Image cap,pointer;RackEditor rack;StudioButton scope{"GLOBAL"},delta{"DELTA LISTEN"};CompressorPanel* compressorPanel=nullptr;SpectralEqPanel* spectralPanel=nullptr;DynamicEqPanel* dynamicEqPanel=nullptr;uint64_t selected=0,seenEpoch=0;AnalysisHistory history;AnalysisFrame frame;SpectralDisplay spectralDisplay;
 };
 juce::AudioProcessorEditor* PluginProcessor::createEditor(){return new PluginRackEditor(*this);}
 }

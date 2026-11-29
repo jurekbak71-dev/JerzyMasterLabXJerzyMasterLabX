@@ -1,6 +1,7 @@
 #pragma once
 #include "ModuleAbiValidation.h"
 #include "../sdk/masterlabpro_input_compressor.h"
+#include "../sdk/masterlabpro_dynamic_eq.h"
 #include <filesystem>
 #include <string>
 
@@ -18,9 +19,11 @@ public:
  MlpReadGainReductionV1 gainReduction()const noexcept{return readReduction;}
  using ReadDynamics=uint64_t (MLP_CALL *)(const MlpInstance*,uint32_t);
  ReadDynamics dynamics()const noexcept{return readDynamics;}
+ MlpReadDynamicEqV1 dynamicEq()const noexcept{return readDynamicEq;}
 private:
  MlpReadGainReductionV1 readReduction=nullptr;
  ReadDynamics readDynamics=nullptr;
+ MlpReadDynamicEqV1 readDynamicEq=nullptr;
  void* handle=nullptr;MlpModuleApi functions{};unsigned instances=0;
 };
 }
