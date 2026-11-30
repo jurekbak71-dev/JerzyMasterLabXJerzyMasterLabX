@@ -59,6 +59,36 @@ int main(int argc,char** argv){
  api.reset(h.instance);
  const auto defaultCorrection=runTone(2500.,.35,1000,800);
  if(!(defaultCorrection[1]<defaultCorrection[0]*.995))return 5;
+ // Shape must be able to restore a weak band, unlike Cut.  The 1.25 kHz
+ // component establishes the tonal mean while the weaker 7 kHz component
+ // must receive a positive correction in Shape mode.
+ auto runMix=[&](){
+  double inputPower=0,outputPower=0,inputHigh=0,outputHigh=0,highNorm=0;size_t count=0;
+  for(int b=0;b<1000;++b){
+   for(size_t i=0;i<left.size();++i){
+    const auto n=double(b*int(left.size())+int(i));
+    left[i]=right[i]=float(.30*std::sin(2*std::numbers::pi*1250.*n/48000.)+
+                            .025*std::sin(2*std::numbers::pi*7000.*n/48000.));
+   }
+   if(api.process(h.instance,&block)!=MLP_OK)return std::array<double,2>{-1.,-1.};
+   if(b>=800)for(size_t i=0;i<left.size();++i){
+    const auto n=double(b*int(left.size())+int(i));
+    const auto input=.30*std::sin(2*std::numbers::pi*1250.*n/48000.)+
+                     .025*std::sin(2*std::numbers::pi*7000.*n/48000.);
+    const auto high=std::sin(2*std::numbers::pi*7000.*n/48000.);
+    inputPower+=input*input;outputPower+=double(left[i])*left[i];++count;
+    inputHigh+=input*high;outputHigh+=double(left[i])*high;highNorm+=high*high;
+   }
+  }
+  (void)inputPower;(void)outputPower;
+  return std::array<double,2>{inputHigh/highNorm,outputHigh/highNorm};
+ };
+ if(api.set_parameter(h.instance,1,100.)!=MLP_OK||api.set_parameter(h.instance,5,12.)!=MLP_OK||
+    api.set_parameter(h.instance,6,0.)!=MLP_OK)return 5;
+ api.reset(h.instance);const auto shapeMix=runMix();
+ if(api.set_parameter(h.instance,6,1.)!=MLP_OK)return 5;
+ api.reset(h.instance);const auto cutMix=runMix();
+ if(!(shapeMix[1]>cutMix[1]*1.01))return 5;
  if(api.set_parameter(h.instance,1,0.)!=MLP_OK)return 5;
  api.reset(h.instance);
  const std::array<std::pair<uint32_t,double>,9> tame{{{1,100.},{2,0.},{3,180.},{4,40.},{5,6.},{6,0.},{7,100.},{8,100.},{9,100.}}};

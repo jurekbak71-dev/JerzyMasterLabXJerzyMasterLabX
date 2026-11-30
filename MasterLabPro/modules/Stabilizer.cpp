@@ -163,8 +163,11 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
    for(uint32_t i=0;i<bandCount;++i){
     const float coefficient=p->targetDb[i]<p->gainDb[i]?attack:release;
     p->gainDb[i]=smoother(p->gainDb[i],p->targetDb[i],coefficient);
+    // Shape is bidirectional; Cut is strictly attenuating.  The previous
+    // bounds were reversed, which silently disabled all positive correction
+    // in the normal Shape mode.
     p->gainDb[i]=std::clamp(p->gainDb[i],-maximumReduction,
-      p->values[5]>.5f?std::min(3.f,maximumReduction):0.f);
+      p->values[5]>.5f?0.f:maximumReduction);
    }
   }
   float wet[2]{};
