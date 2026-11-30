@@ -12,6 +12,7 @@ from pathlib import Path
 
 EXPECTED_PNG_COUNT = 235
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+OPTION02_NAMES = {"analyzer", "curtain", "finish", "header", "meters", "module", "rail", "slot-plate"}
 
 
 def fail(message: str) -> None:
@@ -55,6 +56,21 @@ def validate(root: Path) -> int:
         if actual_hash != expected_hash:
             fail(f"SHA-256 mismatch: {relative}")
 
+    artwork = root / "option02"
+    if artwork.is_dir():
+        additional = json.loads((artwork / "manifest.json").read_text(encoding="utf-8"))
+        if not isinstance(additional, dict) or set(additional) != {name + ".png" for name in OPTION02_NAMES}:
+            fail("GUI 02 artwork has an unexpected inventory")
+        for name, metadata in additional.items():
+            path = artwork / name
+            data = path.read_bytes()
+            if not isinstance(metadata, list) or len(metadata) != 3 or len(data) < 24:
+                fail(f"invalid GUI 02 artwork: {name}")
+            if data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
+                fail(f"invalid GUI 02 PNG header: {name}")
+            if struct.unpack(">II", data[16:24]) != tuple(metadata[:2]) or hashlib.sha256(data).hexdigest() != metadata[2]:
+                fail(f"GUI 02 artwork dimensions or SHA-256 mismatch: {name}")
+            listed.add(path.relative_to(root).as_posix())
     actual = {
         path.relative_to(root).as_posix() for path in root.rglob("*.png")
     }

@@ -66,4 +66,32 @@ private:
  juce::Colour accent{0xff65c7e9},indicator{};
  bool alwaysLit=false;
 };
+
+// Inline glass switch for the approved Stabilizer bay.
+class StudioPillSwitch final : public juce::TextButton {
+public:
+ explicit StudioPillSwitch(const juce::String& text):juce::TextButton(text) {
+  setClickingTogglesState(true);
+ }
+ void paintButton(juce::Graphics& g,bool hovered,bool pressed)override {
+  auto area=getLocalBounds().toFloat().reduced(3.f,1.f);
+  const bool on=getToggleState();
+  auto lamp=area.removeFromLeft(std::min(30.f,area.getWidth()*.48f)).reduced(1.f,0.f);
+  lamp=lamp.withSizeKeepingCentre(lamp.getWidth(),std::min(14.f,lamp.getHeight()-2.f));
+  if(lamp.isEmpty())return;
+  const auto top=juce::Colour(on?0xff26ddcf:0xff252d33);
+  const auto bottom=juce::Colour(on?0xff0a857d:0xff11161a);
+  if(on){g.setColour(top.withAlpha(.17f));g.fillRoundedRectangle(lamp.expanded(2.f),8.f);}
+  g.setGradientFill({top.brighter(hovered?.2f:0.f),lamp.getTopLeft(),bottom,lamp.getBottomLeft(),false});
+  g.fillRoundedRectangle(lamp,7.f);
+  g.setColour(juce::Colour(pressed?0xffc2ebed:0xff64767d));g.drawRoundedRectangle(lamp,7.f,1.f);
+  const float size=lamp.getHeight()-4.f;
+  const float x=on?lamp.getRight()-2.f-size:lamp.getX()+2.f;
+  const auto thumb=juce::Rectangle<float>(x,lamp.getCentreY()-size*.5f,size,size);
+  g.setColour(juce::Colour(on?0xffeffffc:0xffd0d5d9));g.fillEllipse(thumb);
+  g.setColour(juce::Colour(0xffe6ecef));
+  g.setFont(juce::FontOptions(11.f));
+  g.drawFittedText(getButtonText(),area.toNearestInt().reduced(4,0),juce::Justification::centredLeft,1,.65f);
+ }
+};
 }

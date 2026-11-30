@@ -1044,9 +1044,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     const auto nominalBay=signalRailLayout[6];
     const int split=juce::roundToInt(double(getWidth())*(nominalBay.x-nominalChart.x)/(nominalBay.x+nominalBay.w-nominalChart.x));
     const int height=focused?getHeight():getHeight()*nominalChart.h/nominalBay.h;
-    visualizer.setBounds(4,4,std::max(0,split-9),std::max(0,height-8));
-    auto toggles=visualizer.getBounds().reduced(38,1).withTrimmedTop(24).removeFromTop(21);
-    const int toggleWidth=std::min(90,toggles.getWidth()/3);
+    const int glassInset=getWidth()<800?6:9;
+    visualizer.setBounds(glassInset,glassInset,std::max(0,split-2*glassInset),std::max(0,height-2*glassInset));
+    auto toggles=visualizer.getBounds().reduced(34,1);
+    const int toggleWidth=std::min(148,toggles.getWidth()*22/100);
+    toggles=toggles.withTrimmedTop(toggles.getHeight()/10)
+                   .removeFromTop(std::clamp(toggles.getHeight()/18,18,35));
+    toggles=toggles.withSizeKeepingCentre(toggleWidth*3,toggles.getHeight());
     for(auto& trace:traceButtons)trace.setBounds(toggles.removeFromLeft(toggleWidth).reduced(2,0));
     auto bay=getLocalBounds().withTrimmedLeft(split).reduced(std::min(12,getWidth()/60),5);
     auto header=bay.removeFromTop(30);
@@ -1113,13 +1117,27 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    explicit SpectrumView(Panel& owner):panel(owner){}
    void paint(juce::Graphics& g)override{
     auto area=getLocalBounds().toFloat().reduced(1.f);g.setColour(juce::Colour(0xff111a22));g.fillRoundedRectangle(area,7.f);g.setColour(juce::Colour(0xff465663));g.drawRoundedRectangle(area,7.f,1.f);
-    auto graph=area.reduced(36.f,25.f).withTrimmedTop(24.f);if(graph.getWidth()<20.f||graph.getHeight()<20.f)return;
-    g.setFont(juce::FontOptions(10.f));
+    auto graph=area.reduced(43.f,0.f).withTrimmedTop(area.getHeight()*.21f).withTrimmedBottom(area.getHeight()*.145f);
+    if(graph.getWidth()<20.f||graph.getHeight()<20.f)return;
+    const float labelSize=std::clamp(graph.getWidth()/52.f,8.f,12.f);
+    g.setFont(juce::FontOptions(std::min(15.f,labelSize+2.f)));
     g.setColour(juce::Colour(0xffd2e3e7));
     g.drawFittedText("STABILIZER  -  ADAPTIVE CORRECTION",area.toNearestInt().reduced(12,4).removeFromTop(15),juce::Justification::centredLeft,1);
-    for(int db:{-72,-54,-36,-18,0}){const float y=graph.getBottom()-graph.getHeight()*float(db+72)/72.f;g.setColour(db==0?juce::Colour(0xff526772):juce::Colour(0xff263844));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xff91a2ad));g.drawText(juce::String(db),int(area.getX()+4),int(y)-5,25,10,juce::Justification::right);}
-    constexpr std::array<float,8> ticks{20.f,50.f,100.f,500.f,1000.f,5000.f,10000.f,20000.f};const double hi=std::min(20000.,panel.moduleHistory.sampleRate()*.5),den=std::log(std::max(hi,21.)/20.);
-    for(const float hz:ticks)if(hz<=hi){const float x=graph.getX()+graph.getWidth()*float(std::log(double(hz)/20.)/den);g.setColour(juce::Colour(0xff263844));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xff91a2ad));g.setFont(juce::FontOptions(8.f));g.drawFittedText(hz>=1000.f?juce::String(hz/1000.f,hz>=10000.f?0:1)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+2),40,11),juce::Justification::centred,1,.7f);}
+    g.setFont(juce::FontOptions(labelSize));
+    g.setColour(juce::Colour(0xffb3bec6));
+    g.drawText("dB",int(area.getX()+10),int(graph.getY())-17,25,13,juce::Justification::right);
+    g.drawText("dBFS",int(graph.getRight()+4),int(graph.getY())-17,33,13,juce::Justification::left);
+    constexpr float responseRange=12.f;
+    for(int db:{-12,-9,-6,-3,0,3,6,9,12}){
+     const float y=graph.getCentreY()-graph.getHeight()*float(db)/(2.f*responseRange);
+     g.setColour(db==0?juce::Colour(0xff526c75):juce::Colour(0xff283a43));
+     g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());
+     g.setColour(juce::Colour(0xffb3bec6));
+     g.drawText(juce::String(db),int(area.getX()+10),int(y)-7,25,14,juce::Justification::right);
+    }
+    constexpr std::array<float,8> ticks{20.f,40.f,100.f,300.f,1000.f,3000.f,10000.f,20000.f};
+    const double hi=std::min(20000.,panel.moduleHistory.sampleRate()*.5),den=std::log(std::max(hi,21.)/20.);
+    for(const float hz:ticks)if(hz<=hi){const float x=graph.getX()+graph.getWidth()*float(std::log(double(hz)/20.)/den);g.setColour(juce::Colour(0xff283a43));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xffb3bec6));g.drawFittedText(hz>=1000.f?juce::String(hz/1000.f,0)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+4),40,14),juce::Justification::centred,1,.7f);}
     if(!panel.haveSpectrum){g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(11.f));g.drawFittedText("PLAY AUDIO TO ANALYZE",graph.toNearestInt(),juce::Justification::centred,1);return;}
     std::array<juce::Path,2> traces;
     juce::Path deltaTrace,responseTrace;
@@ -1151,14 +1169,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
       }
       const double dry=panel.response.back();
       const float db=float(20.*std::log10(std::max(1.e-9,std::abs(dry+(1.-dry)*transfer))));
-      append(responseTrace,graph.getCentreY()-graph.getHeight()*std::clamp(db,-18.f,18.f)/36.f);
+      append(responseTrace,graph.getCentreY()-graph.getHeight()*db/(2.f*responseRange));
      }
     }
     g.setColour(juce::Colour(0xff91a2ad));
-    g.setFont(juce::FontOptions(8.f));
-    for(int db:{18,0,-18}){
-     const float y=graph.getCentreY()-graph.getHeight()*float(db)/36.f;
-     g.drawText(db>0?juce::String("+18"):juce::String(db),int(graph.getRight()+4),int(y)-5,26,10,juce::Justification::left);
+    for(int db:{0,-18,-36,-54,-72}){
+     const float y=graph.getY()-graph.getHeight()*float(db)/72.f;
+     g.drawText(juce::String(db),int(graph.getRight()+4),int(y)-7,33,14,juce::Justification::left);
     }
     juce::Graphics::ScopedSaveState clip(g);
     g.reduceClipRegion(graph.getSmallestIntegerContainer().expanded(0,1));
@@ -1166,12 +1183,16 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     auto fill=makeContinuousTrace(traces[1]);
     fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();
     if(panel.traceButtons[1].getToggleState())g.fillPath(fill);
-    if(panel.traceButtons[0].getToggleState()){g.setColour(juce::Colour(0xffe3ad60));strokeContinuousTrace(g,traces[0],1.5f);}
-    if(panel.traceButtons[1].getToggleState()){g.setColour(juce::Colour(0xff73d6ac));strokeContinuousTrace(g,traces[1],1.7f);}
+    if(panel.traceButtons[0].getToggleState()){g.setColour(juce::Colour(0xffb7bdc1).withAlpha(.68f));strokeContinuousTrace(g,traces[0],1.2f);}
+    if(panel.traceButtons[1].getToggleState()){g.setColour(juce::Colour(0xff73d6ac).withAlpha(.63f));strokeContinuousTrace(g,traces[1],1.4f);}
     if(panel.traceButtons[2].getToggleState()){g.setColour(juce::Colour(0xffd7a7f5));strokeContinuousTrace(g,deltaTrace,1.15f);}
     if(panel.haveResponse){
      const auto smoothResponse=makeContinuousTrace(responseTrace);
      const auto cyan=juce::Colour(0xff59eeec);
+     auto correctionFill=smoothResponse;
+     correctionFill.lineTo(graph.getRight(),graph.getCentreY());
+     correctionFill.lineTo(graph.getX(),graph.getCentreY());correctionFill.closeSubPath();
+     g.setColour(cyan.withAlpha(.08f));g.fillPath(correctionFill);
      g.setColour(cyan.withAlpha(.08f));
      g.strokePath(smoothResponse,juce::PathStrokeType(10.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
      g.setColour(cyan.withAlpha(.24f));
@@ -1188,7 +1209,8 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   std::array<Fader,8> faders;
   std::array<Choice,3> choices;
   std::array<StudioButton,3> traceButtons{StudioButton{"BEFORE"},StudioButton{"AFTER"},StudioButton{"DELTA"}};
-  StudioButton tame{"TAME TRANSIENTS"},deltaListen{"DELTA"},bypass{"ON"};
+  StudioPillSwitch tame{"Tame Transients"},deltaListen{"Delta"};
+  StudioButton bypass{"ON"};
   std::unique_ptr<juce::ButtonParameterAttachment> tameAttachment;
   std::unique_ptr<juce::ParameterAttachment> bypassAttachment;
   AnalysisHistory moduleHistory;juce::Label title;StudioButton button{"REMOVE"},focusButton{"MODULE FOCUS"};
@@ -1202,7 +1224,9 @@ public:
  [this](uint64_t id){return p.editorLabel(id);},
  [](uint64_t,int){}
  },assets.loadPanel()){
-  rack.useSignalRail();rack.setRackSkin(assets.loadSlot());rack.setFooter({});addAndMakeVisible(rack);addAndMakeVisible(scope);addAndMakeVisible(delta);
+  rack.useSignalRail();rack.setRackSkin(assets.loadSlot());
+  rack.setOption02Artwork(assets.loadOption02Frames(),assets.loadOption02Slot());
+  rack.setFooter({});addAndMakeVisible(rack);addAndMakeVisible(scope);addAndMakeVisible(delta);
   rack.bindSlotPower([this](auto id){return p.editorSlotBypassed(id);},[this](auto id){p.toggleSlotBypass(id);});
   for(auto* control:{&compareA,&compareB,&rackBypass,&preset}){
    control->loadSkins(p.dataRoot().getChildFile("assets"));addAndMakeVisible(*control);
@@ -1320,6 +1344,7 @@ private:
     safe->sourceChanged();
    });
    stabilizerPanel=panel.get();stabilizerPanel->setDelta(delta.getToggleState());rack.setModuleEditor(std::move(panel),true,true);
+   scope.setVisible(false);delta.setVisible(false);
   }
   else rack.setModuleEditor(std::make_unique<Panel>(*info,cap,pointer,std::move(remove)));
   sourceChanged();
@@ -1333,6 +1358,7 @@ private:
   }
   const bool headerVisible=!rack.isModuleFocus();
   for(auto* control:{&compareA,&compareB,&rackBypass,&preset})control->setVisible(headerVisible);
+  if(stabilizerPanel){scope.setVisible(false);delta.setVisible(false);}
   ModuleRackMeters m;for(int i=0;i<7&&p.readMeters(m);++i)rack.setGlobalLevels(m.input,m.output);
   if(stabilizerPanel){
    std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};

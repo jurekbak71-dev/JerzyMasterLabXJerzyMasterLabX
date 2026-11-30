@@ -41,6 +41,9 @@ public:
  }
  bool isModuleFocus()const noexcept{return moduleFocus;}
  void setRackSkin(juce::Image skin){tiles.setSkin(std::move(skin));}
+ void setOption02Artwork(std::array<juce::Image,8> frames,juce::Image slot){
+  option02Frames=std::move(frames);tiles.setRailPlate(std::move(slot));repaint();
+ }
  void useSignalRail(){
   signalRail=true;tiles.setVertical(true);
   input.setAccent(juce::Colour(0xff36dadd));output.setAccent(juce::Colour(0xff36dadd));
@@ -90,11 +93,27 @@ public:
   }
  }
  void paint(juce::Graphics& g)override{
-  g.fillAll(juce::Colour(0xff171b21));
+  g.fillAll(juce::Colour(signalRail?0xff101115:0xff171b21));
   if(moduleFocus){auto r=getLocalBounds().reduced(4).toFloat();g.setColour(juce::Colour(0xff6a7b85));g.drawRoundedRectangle(r,8,2);return;}
   for(int i=0;i<8;++i){
-   if(signalRail&&(i==4||(i==7&&footer.isEmpty())))continue;
+   if(signalRail&&i==4)continue;
+   if(signalRail&&i==7&&option02Frames[7].isValid()){
+    g.drawImage(option02Frames[7],getLocalBounds().withTrimmedTop(box(7).getY()).toFloat());
+    continue;
+   }
+   if(signalRail&&i==7&&footer.isEmpty())continue;
    auto r=signalRail&&i==3?box(3).getUnion(box(4)):box(i);
+   if(signalRail&&i<int(option02Frames.size())&&option02Frames[std::size_t(i)].isValid()){
+    g.setColour(juce::Colour(i==0?0xff202326:0xff0d1217));
+    g.fillRoundedRectangle(r.toFloat(),9.f);
+    if(i==0&&option02Frames[7].isValid()){
+     juce::Graphics::ScopedSaveState save(g);
+     g.setOpacity(.60f);
+     g.drawImage(option02Frames[7],r.reduced(10,6).toFloat());
+    }
+    g.drawImage(option02Frames[std::size_t(i)],r.toFloat());
+    continue;
+   }
    if(panelSkin.isValid()&&panelSkin.getWidth()==406&&panelSkin.getHeight()==178){
     for(const auto& slice:nineSlice({0,0,406,178},{r.getX(),r.getY(),r.getWidth(),r.getHeight()},36,30,36,30))
      if(slice.source.w>0&&slice.source.h>0&&slice.target.w>0&&slice.target.h>0)
@@ -109,11 +128,15 @@ public:
    if(signalRail&&(i==3||i==4||i==5))header=box(i).reduced(10,9).removeFromTop(23);
    if(i==0)header=header.withWidth(header.getWidth()*40/100);
    if(header.isEmpty())continue;
-   g.setColour(juce::Colour(0xff11181e));g.fillRoundedRectangle(header.toFloat(),2);
-   g.setColour(juce::Colour(0xff47515a));g.drawRoundedRectangle(header.toFloat(),2,1);
+   if(!signalRail){
+    g.setColour(juce::Colour(0xff11181e));g.fillRoundedRectangle(header.toFloat(),2);
+    g.setColour(juce::Colour(0xff47515a));g.drawRoundedRectangle(header.toFloat(),2,1);
+   }
    g.setColour(juce::Colour(0xffc4cbd0));g.setFont(juce::FontOptions(12.f,juce::Font::bold));
    if(i==0&&signalRail){
-    auto brand=box(i).reduced(20,6).removeFromLeft(box(i).getWidth()*30/100);
+    auto brand=box(i).reduced(42,6).removeFromLeft(box(i).getWidth()*28/100);
+    g.setColour(juce::Colour(0xff050608));g.setFont(juce::FontOptions(23.f,juce::Font::bold));
+    g.drawFittedText(names[i],brand.translated(0,2),juce::Justification::centredLeft,1,.62f);
     g.setColour(juce::Colour(0xffe6ecef));g.setFont(juce::FontOptions(23.f,juce::Font::bold));
     g.drawFittedText(names[i],brand,juce::Justification::centredLeft,1,.62f);
    }else if(i==0){auto brand=header.reduced(8,1);auto pro=brand.removeFromRight(45);g.setFont(juce::FontOptions(17.f,juce::Font::bold|juce::Font::italic));g.drawFittedText("JERZY MASTERLAB",brand,juce::Justification::centredLeft,1,.65f);g.setColour(juce::Colour(0xffff5344));g.drawFittedText("PRO",pro,juce::Justification::centred,1,.75f);}
@@ -154,6 +177,7 @@ private:
  }
  Callbacks callbacks;RackTiles tiles;FrequencyBandSelector bands;SpectrumView spectrum;HeatMapView heatmap;StereoLevelMeter input,output;
  juce::Image panelSkin;juce::String analysisMode,footer{"DEVELOPMENT / GAIN TEST RACK"};RackOrder::Id selected=0;std::unique_ptr<juce::Component> module;
+ std::array<juce::Image,8> option02Frames;
  bool moduleOwnsBandArea=false,moduleFocus=false,signalRail=false,moduleOwnsAnalyzer=false;
 };
 }

@@ -23,6 +23,14 @@ struct AssetLoader {
  }
  juce::Image loadSlot(){return load("approved/04_rack/slot_empty.png");}
  juce::Image loadPanel(){return load("approved/07_panels/large_frame.png");}
+ std::array<juce::Image,8> loadOption02Frames(){
+  const std::array names{"header","analyzer","curtain","meters","meters","rail","module","finish"};
+  std::array<juce::Image,8> frames;
+  for(std::size_t i=0;i<frames.size();++i)
+   frames[i]=load(juce::String("option02/")+names[i]+".png");
+  return frames;
+ }
+ juce::Image loadOption02Slot(){return load("option02/slot-plate.png");}
  juce::Image loadKnobCap(){return removeBlackMatte(load("approved/01_controls/cap_silver.png"));}
  juce::Image loadKnobPointer(){return removeBlackMatte(load("approved/01_controls/pointer_silver.png"));}
  const juce::StringArray& missingFiles() const noexcept{return missing;}

@@ -17,8 +17,7 @@ class RackTiles final:public juce::Component,public juce::DragAndDropContainer {
   if(owner.vertical){
    // The approved rail has low-profile plates within taller drag targets.
    r=r.withSizeKeepingCentre(r.getWidth(),r.getHeight()*.86f);
-   owner.paintSkin(g,r);
-   if(!id){g.setColour(juce::Colour(0xff10161a).withAlpha(0.48f));g.fillRoundedRectangle(r.reduced(2),4);}
+   owner.paintRailPlate(g,r);
    if(chosen||target||hover){
     g.setColour(accent.withAlpha(chosen||target?.32f:.18f));g.drawRoundedRectangle(r.reduced(1),5,5);
     g.setColour(accent);g.drawRoundedRectangle(r.reduced(1),5,1.3f);
@@ -81,6 +80,7 @@ public:
  std::function<bool(RackOrder::Id)> bypassed;
  void setSelection(RackOrder::Id id){selected=id;repaintTiles();}
  void setSkin(juce::Image skin){slotSkin=std::move(skin);repaintTiles();}
+ void setRailPlate(juce::Image skin){railPlate=std::move(skin);repaintTiles();}
  void setVertical(bool value){vertical=value;resized();repaintTiles();}
  void paintSkin(juce::Graphics& g,juce::Rectangle<float> r){
   // Blank areas from approved slot_empty.png; never paint its baked label.
@@ -92,6 +92,15 @@ public:
    g.drawImage(slotSkin.getClippedImage({330,0,26,58}),right);
   }else{g.setColour(juce::Colour(0xff20252b));g.fillRoundedRectangle(r,5);}
  }
+ void paintRailPlate(juce::Graphics& g,juce::Rectangle<float> r){
+  if(!railPlate.isValid()||railPlate.getWidth()!=82||railPlate.getHeight()!=55){paintSkin(g,r);return;}
+  const float scale=r.getHeight()/55.f;
+  const auto left=r.removeFromLeft(8.f*scale);
+  const auto right=r.removeFromRight(18.f*scale);
+  g.drawImage(railPlate.getClippedImage({0,0,8,55}),left);
+  g.drawImage(railPlate.getClippedImage({8,0,56,55}),r);
+  g.drawImage(railPlate.getClippedImage({64,0,18,55}),right);
+ }
  void repaintTiles(){for(auto& t:tiles)t->repaint();}
  void resized()override{
   for(int i=0;i<10;++i){
@@ -99,6 +108,6 @@ public:
    else{const int x=i*getWidth()/10,next=(i+1)*getWidth()/10;tiles[i]->setBounds(x,0,next-x,getHeight());}
   }
  }
-private:juce::Image slotSkin;const RackOrder& order;RackOrder::Id selected=0;std::array<std::unique_ptr<Tile>,10> tiles;
+private:juce::Image slotSkin,railPlate;const RackOrder& order;RackOrder::Id selected=0;std::array<std::unique_ptr<Tile>,10> tiles;
  bool vertical=false;
 };}
