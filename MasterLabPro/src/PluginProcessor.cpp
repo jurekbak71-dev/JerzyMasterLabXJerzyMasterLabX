@@ -314,7 +314,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   void acceptAnalysis(const AnalysisFrame& frame){
    if(frame.sourceId!=instance||!moduleHistory.accept(frame))return;
    const auto& before=frame.samples[0][0];const auto& after=frame.samples[1][0];
-   constexpr size_t count=2048,stride=fftSize/count;
+   constexpr size_t count=fftSize,stride=1;
    for(size_t i=0;i<count;++i){waveBefore[i]=before[fftSize-count*stride+i*stride];waveAfter[i]=after[fftSize-count*stride+i*stride];}
    analyzerRate=frame.sampleRate;haveSpectrum=haveWave=true;repaint();
   }
@@ -382,7 +382,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    if(bank==0)g.fillRect(a.withRight(xFor(lowMid)));else if(bank==1)g.fillRect(a.withX(xFor(lowMid)).withRight(xFor(midHigh)));else if(bank==2)g.fillRect(a.withX(xFor(midHigh)));
    if(haveSpectrum){
     for(int stream=0;stream<2;++stream){juce::Path line;const auto& spectrum=moduleHistory.spectra[size_t(stream)];
-     for(int x=0;x<400;++x){const double hz=20.*std::pow(hi/20.,double(x)/399.);const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const auto point=juce::Point<float>(a.getX()+a.getWidth()*float(x)/399.f,yFor(spectrum[bin]));if(x==0)line.startNewSubPath(point);else line.lineTo(point);}
+    for(int x=0;x<400;++x){const double hz=20.*std::pow(hi/20.,double(x)/399.);const float db=spectrumDbForDisplay(spectrum,hz*fftSize/rate);const auto point=juce::Point<float>(a.getX()+a.getWidth()*float(x)/399.f,yFor(db));if(x==0)line.startNewSubPath(point);else line.lineTo(point);}
      g.setColour(juce::Colour(colours[stream]));strokeContinuousTrace(g,line,stream==0?1.3f:1.8f);
     }
    }else{g.setColour(juce::Colour(0xffaab9c2));g.setFont(10.f);g.drawFittedText("WAITING FOR MODULE AUDIO",a.toNearestInt(),juce::Justification::centred,1);}
@@ -399,7 +399,8 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    else{g.setColour(juce::Colour(0xffaab9c2));g.setFont(10.f);g.drawFittedText("WAITING FOR MODULE AUDIO",waveArea.toNearestInt(),juce::Justification::centred,1);}
    g.setColour(juce::Colour(0xffc3d0d6));g.setFont(8.f);g.drawText("WAVEFORM  "+juce::String(windowSeconds,0)+" ms  /  ±"+juce::String(verticalRange,1),waveArea.getX()+3,panel.getY()+23,140,12,juce::Justification::left);
    const auto displayBank=std::min<size_t>(bank,3);juce::Path gr;const size_t count=history[displayBank].size();bool first=true;
-   for(size_t i=0;i<count;++i){const auto& sample=history[displayBank][(position+300-count+i)%300];auto pt=juce::Point<float>(grArea.getX()+grArea.getWidth()*float(i)/float(std::max<size_t>(1,count-1)),grArea.getBottom()-grArea.getHeight()*juce::jlimit(0.f,1.f,sample.reduction/24.f));if(first){gr.startNewSubPath(pt);first=false;}else gr.lineTo(pt);}
+   const auto reductionAt=[&](int index){const auto sampleIndex=[&](int i){return (position+300-count+size_t(juce::jlimit(0,int(count)-1,i)))%300;};const float previous=history[displayBank][sampleIndex(index-1)].reduction,current=history[displayBank][sampleIndex(index)].reduction,next=history[displayBank][sampleIndex(index+1)].reduction;return (previous+2.f*current+next)*.25f;};
+   for(size_t i=0;i<count;++i){const float reduction=reductionAt(int(i));auto pt=juce::Point<float>(grArea.getX()+grArea.getWidth()*float(i)/float(std::max<size_t>(1,count-1)),grArea.getBottom()-grArea.getHeight()*juce::jlimit(0.f,1.f,reduction/24.f));if(first){gr.startNewSubPath(pt);first=false;}else gr.lineTo(pt);}
    g.setColour(juce::Colour(colours[2]));strokeContinuousTrace(g,gr,1.6f);g.setColour(juce::Colour(0xffc3d0d6));g.drawText("GAIN REDUCTION dB  /  10 s history",grArea.getX()+3,grArea.getY(),180,10,juce::Justification::left);
   }
   juce::Colour accent()const {
@@ -460,10 +461,10 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   std::optional<size_t> dragIndex;
   std::array<std::array<Sample,300>,4> history{};
   size_t position=0;uint64_t lastStamp=0;
-  float windowSeconds=10,verticalRange=60;
+  float windowSeconds=10,verticalRange=1.f;
   AnalysisHistory moduleHistory;double analyzerRate=44100.;bool haveSpectrum=false,haveWave=false;
   // Keep enough recent samples for the full 20 ms timebase at 48 kHz.
-  std::array<float,2048> waveBefore{},waveAfter{};
+  std::array<float,fftSize> waveBefore{},waveAfter{};
   static constexpr std::array<int,5> bandIds{1,3,5,7,7};
   std::array<BandButton,5> banks;
   std::array<StudioButton,3> zoomButtons{};
@@ -560,7 +561,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    const auto ySpectrum=[&](float db){return graph.getBottom()-graph.getHeight()*juce::jlimit(0.f,1.f,(db+96.f)/96.f);};
    for(float db:{-96.f,-72.f,-48.f,-24.f,0.f}){const float y=ySpectrum(db);g.setColour(juce::Colour(0xffc59d72).withAlpha(.65f));g.setFont(juce::FontOptions(8.f));g.drawFittedText(juce::String(int(db)),juce::Rectangle<int>(int(plot.getRight()-37),int(y)-5,32,10),juce::Justification::centredRight,1);}
    std::array<juce::Path,2> paths;constexpr int points=400;
-   for(int i=0;i<points;++i){const double hz=20.*std::pow(hi/20.,double(i)/(points-1));const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<paths.size();++stream){const juce::Point<float> point{x,ySpectrum(moduleHistory.spectra[stream][bin])};if(i==0)paths[stream].startNewSubPath(point);else paths[stream].lineTo(point);}}
+   for(int i=0;i<points;++i){const double hz=20.*std::pow(hi/20.,double(i)/(points-1));const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<paths.size();++stream){const juce::Point<float> point{x,ySpectrum(spectrumDbForDisplay(moduleHistory.spectra[stream],hz*fftSize/rate))};if(i==0)paths[stream].startNewSubPath(point);else paths[stream].lineTo(point);}}
    auto fill=paths[1];fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();g.setColour(juce::Colour(0xff73d6ac).withAlpha(.09f));g.fillPath(fill);
    g.setColour(juce::Colour(0xffe3ad60).withAlpha(.8f));strokeContinuousTrace(g,paths[0],1.15f);g.setColour(juce::Colour(0xff73d6ac).withAlpha(.95f));strokeContinuousTrace(g,paths[1],1.5f);
    g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xffe3ad60));g.drawText("IN",int(graph.getX()+5),int(graph.getY()+3),22,12,juce::Justification::left);g.setColour(juce::Colour(0xff73d6ac));g.drawText("OUT",int(graph.getX()+28),int(graph.getY()+3),30,12,juce::Justification::left);
@@ -945,7 +946,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     for(const float hz:ticks)if(hz<=hi){const float x=graph.getX()+graph.getWidth()*float(std::log(double(hz)/20.)/den);g.setColour(juce::Colour(0xff263844));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xff91a2ad));g.setFont(juce::FontOptions(8.f));g.drawFittedText(hz>=1000.f?juce::String(hz/1000.f,hz>=10000.f?0:1)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+2),40,11),juce::Justification::centred,1,.7f);}
     if(!panel.haveSpectrum){g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(11.f));g.drawFittedText("PLAY AUDIO TO ANALYZE",graph.toNearestInt(),juce::Justification::centred,1);return;}
     std::array<juce::Path,2> traces;constexpr int points=320;const double rate=std::max(8000.,panel.moduleHistory.sampleRate()),nyquist=std::min(20000.,rate*.5);
-    for(int i=0;i<points;++i){const double hz=20.*std::pow(nyquist/20.,double(i)/double(points-1));const auto bin=std::clamp<size_t>(size_t(std::llround(hz*fftSize/rate)),1,fftBins-1);const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<2;++stream){const float db=std::clamp(panel.moduleHistory.spectra[stream][bin],-72.f,0.f);const juce::Point<float> point{x,graph.getBottom()-graph.getHeight()*(db+72.f)/72.f};if(i==0)traces[stream].startNewSubPath(point);else traces[stream].lineTo(point);}}
+    for(int i=0;i<points;++i){const double hz=20.*std::pow(nyquist/20.,double(i)/double(points-1));const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<2;++stream){const float db=std::clamp(spectrumDbForDisplay(panel.moduleHistory.spectra[stream],hz*fftSize/rate),-72.f,0.f);const juce::Point<float> point{x,graph.getBottom()-graph.getHeight()*(db+72.f)/72.f};if(i==0)traces[stream].startNewSubPath(point);else traces[stream].lineTo(point);}}
     g.setColour(juce::Colour(0xff73d6ac).withAlpha(.08f));auto fill=traces[1];fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();g.fillPath(fill);
     g.setColour(juce::Colour(0xffe3ad60));strokeContinuousTrace(g,traces[0],1.5f);g.setColour(juce::Colour(0xff73d6ac));strokeContinuousTrace(g,traces[1],1.7f);
     g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffe3ad60));g.drawText("IN",int(graph.getX()+5),int(graph.getY()+2),22,12,juce::Justification::left);g.setColour(juce::Colour(0xff73d6ac));g.drawText("OUT",int(graph.getX()+27),int(graph.getY()+2),30,12,juce::Justification::left);

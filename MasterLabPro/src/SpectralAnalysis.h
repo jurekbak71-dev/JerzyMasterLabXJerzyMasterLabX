@@ -9,6 +9,18 @@ namespace ml {
 inline constexpr std::size_t fftSize=4096, fftBins=fftSize/2+1, fftHop=1024;
 using Samples=std::array<float,fftSize>;
 using Spectrum=std::array<float,fftBins>;
+// GUI-only spectrum sampling: interpolate FFT bins in linear power and apply
+// a short binomial kernel so a moving narrow peak does not render as steps.
+inline float spectrumDbForDisplay(const Spectrum& spectrum,double bin) noexcept {
+ if(!std::isfinite(bin))return -120.f;
+ bin=std::clamp(bin,1.,double(fftBins-1));
+ constexpr double weights[]{1./16.,4./16.,6./16.,4./16.,1./16.};
+ const auto powerAt=[&](int index){const auto k=std::clamp(index,1,int(fftBins-1));return std::pow(10.,std::clamp(double(spectrum[size_t(k)]),-160.,24.)*.1);};
+ const auto smoothAt=[&](int centre){double power=0.;for(int tap=-2;tap<=2;++tap)power+=weights[tap+2]*powerAt(centre+tap);return power;};
+ const int first=int(std::floor(bin));const double fraction=bin-first;
+ const double power=std::lerp(smoothAt(first),smoothAt(std::min(first+1,int(fftBins-1))),fraction);
+ return float(10.*std::log10(std::max(power,1.e-16)));
+}
 struct AnalysisFrame {
  std::array<std::array<Samples,2>,3> samples{};
  double sampleRate=44100;

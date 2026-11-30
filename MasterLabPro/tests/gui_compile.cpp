@@ -4,6 +4,7 @@
 #include "MeasurementViews.h"
 #include "RackEditor.h"
 #include "AssetLoader.h"
+#include "SpectralAnalysis.h"
 #include <cmath>
 // Compile-only gate; not an interactive GUI test.
 static_assert(sizeof(ml::FrequencyBandSelector)>0);
@@ -14,6 +15,9 @@ static_assert(sizeof(ml::SpectrumView)>0);
 static_assert(sizeof(ml::HeatMapView)>0);
 static_assert(sizeof(ml::RackEditor)>0);
 int main(){
+ ml::Spectrum isolated{};isolated.fill(-120.f);isolated[99]=isolated[101]=-18.f;isolated[100]=0.f;
+ const float binBefore=ml::spectrumDbForDisplay(isolated,99.99),binAfter=ml::spectrumDbForDisplay(isolated,100.01);
+ if(!std::isfinite(binBefore)||!std::isfinite(binAfter)||std::abs(binAfter-binBefore)>.2f)return 2;
  juce::Path sampled;
  sampled.startNewSubPath(0.f,0.f);
  sampled.lineTo(10.f,8.f);
