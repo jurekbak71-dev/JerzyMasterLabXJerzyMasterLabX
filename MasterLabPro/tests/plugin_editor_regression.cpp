@@ -50,7 +50,7 @@ int main(int argc,char** argv){
  std::vector<uint8_t> bytes;if(!ml::RackStateCodec::encode(state,bytes))return 1;p->setStateInformation(bytes.data(),int(bytes.size()));
  std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());if(!editor)return 2;
  auto* tiles=find<ml::RackTiles>(*editor);if(!tiles||tiles->getNumChildComponents()!=10)return 3;
- for(int i=0;i<10;++i){auto* card=tiles->getChildComponent(i);if(card->getHeight()<55||card->getY()!=0||(i&&card->getX()<=tiles->getChildComponent(i-1)->getX())){std::cerr<<"Rack card layout invalid\n";return 24;}}
+ for(int i=0;i<10;++i){auto* card=tiles->getChildComponent(i);if(card->getHeight()<35||card->getX()!=0||(i&&card->getY()<tiles->getChildComponent(i-1)->getBottom())){std::cerr<<"Signal rail slot layout invalid\n";return 24;}}
  for(int i=0;i<100;++i){
   auto* tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
   auto* panel=named(*editor,"MasterLabPro Module Panel");if(!panel)return 4;
@@ -403,18 +403,17 @@ int main(int argc,char** argv){
  tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
  auto* stabilizerPanel=named(*editor,"MasterLabPro Module Panel");if(!stabilizerPanel)return 110;
  const auto stabilizerParameters=stabilizer->getParameters();if(stabilizerParameters.size()<MLP_STABILIZER_PARAMETER_COUNT)return 111;
- auto* amount=dynamic_cast<ml::RotaryParameterControl*>(named(*stabilizerPanel,"Amount"));if(!amount)return 112;
- if(!amount->valueText().contains("%"))return 113;
+ auto* amount=dynamic_cast<juce::Slider*>(named(*stabilizerPanel,"Amount"));if(!amount||amount->getSliderStyle()!=juce::Slider::LinearHorizontal)return 112;
  const auto amountHost=stabilizerParameters.getUnchecked(0);amountHost->setValueNotifyingHost(.8f);juce::Timer::callPendingTimersSynchronously();
- if(!amount->valueText().contains("80")){std::cerr<<"Stabilizer Amount control did not follow host automation: "<<amount->valueText()<<'\n';return 114;}
- const auto amountPoint=amount->getLocalBounds().toFloat().getCentre();
- amount->mouseDown(mouse(*amount,juce::ModifierKeys::rightButtonModifier,amountPoint));
+ if(std::abs(amount->getValue()-.8)>.001){std::cerr<<"Stabilizer fader did not follow host automation\n";return 114;}
+ amount->setValue(0.,juce::sendNotificationSync);
  if(std::abs(amountHost->getValue())>.001f){std::cerr<<"Stabilizer Amount neutral reset did not update its host parameter\n";return 115;}
- amountHost->setValueNotifyingHost(1.f);
  stabilizerParameters.getUnchecked(1)->setValueNotifyingHost(0.f);
  stabilizerParameters.getUnchecked(4)->setValueNotifyingHost(.5f);
  juce::AudioBuffer<float> stabilizerAudio(2,256);juce::MidiBuffer stabilizerMidi;
- for(int block=0;block<64;++block){
+ double dryRms=0.,wetRms=0.;
+ for(int block=0;block<240;++block){
+  if(block==120)amount->setValue(1.,juce::sendNotificationSync);
   for(int i=0;i<stabilizerAudio.getNumSamples();++i){
    const double time=double(block*stabilizerAudio.getNumSamples()+i)/48000.;
    float sample=0.f;
@@ -423,10 +422,23 @@ int main(int argc,char** argv){
    stabilizerAudio.setSample(0,i,sample);stabilizerAudio.setSample(1,i,sample);
   }
   stabilizer->processBlock(stabilizerAudio,stabilizerMidi);if(block%8==7)juce::Timer::callPendingTimersSynchronously();
+  if((block>=96&&block<120)||block>=216){
+   auto& energy=block<120?dryRms:wetRms;
+   for(int i=0;i<stabilizerAudio.getNumSamples();++i){const double x=stabilizerAudio.getSample(0,i);energy+=x*x;}
+  }
  }
+ if(!(dryRms>0.&&wetRms<dryRms*.95)){std::cerr<<"Stabilizer Amount fader failed to change measured audio\n";return 123;}
+ std::cout<<"Stabilizer Amount 0% -> 100%, measured output RMS change: "<<10.*std::log10(wetRms/dryRms)<<" dB\n";
  for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
  auto* visualizer=named(*stabilizerPanel,"Stabilizer Visualizer");if(!visualizer||visualizer->getComponentID()!="stabilizer-visualizer-live"){std::cerr<<"Stabilizer visualizer did not receive the module's live input/output analysis\n";return 117;}
  const auto compactHeight=visualizer->getHeight();
+ if(visualizer->getRight()>=amount->getX()||tiles->getRight()>=stabilizerPanel->getX())return 124;
+ editor->setSize(1586,992);
+ if(!saveSnapshot(*editor,"masterlabpro-option-02-stabilizer.png"))return 125;
+ editor->setSize(800,500);
+ if(!stabilizerPanel->getLocalBounds().contains(amount->getBounds())||amount->getHeight()<8||
+    !saveSnapshot(*editor,"masterlabpro-option-02-compact.png"))return 126;
+ editor->setSize(1200,750);
  ml::StudioButton* stabilizerFocus=nullptr;
  for(int i=0;i<stabilizerPanel->getNumChildComponents();++i)
   if(auto* control=dynamic_cast<ml::StudioButton*>(stabilizerPanel->getChildComponent(i));

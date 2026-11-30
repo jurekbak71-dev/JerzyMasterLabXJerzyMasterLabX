@@ -14,6 +14,37 @@ class RackTiles final:public juce::Component,public juce::DragAndDropContainer {
   if(r.getWidth()<12||r.getHeight()<12)return;
   const bool chosen=id&&owner.selected==id;
   const auto accent=target?juce::Colour(0xff71ee78):chosen?juce::Colour(0xff35ddff):juce::Colour(0xff52616c);
+  if(owner.vertical){
+   r=r.reduced(0.f,std::min(5.f,r.getHeight()*.08f));
+   owner.paintSkin(g,r);
+   if(!id){g.setColour(juce::Colour(0xff10161a).withAlpha(0.48f));g.fillRoundedRectangle(r.reduced(2),4);}
+   if(chosen||target||hover){
+    g.setColour(accent.withAlpha(chosen||target?.32f:.18f));g.drawRoundedRectangle(r.reduced(1),5,5);
+    g.setColour(accent);g.drawRoundedRectangle(r.reduced(1),5,1.3f);
+   }
+   auto content=getLocalBounds().reduced(9,4);
+   if(content.getWidth()>=72){
+    const auto grip=content.removeFromLeft(10).toFloat().getCentre();
+    g.setColour(juce::Colour(0xffa4b5c0).withAlpha(id?.8f:.44f));
+    for(int row=-1;row<=1;++row)for(int col:{-1,1})
+     g.fillEllipse(grip.x+float(col)*1.8f,grip.y+float(row)*3.3f-1.f,1.8f,1.8f);
+   }
+   auto number=content.removeFromLeft(22);
+   g.setFont(juce::FontOptions(12.f,juce::Font::bold));g.setColour(juce::Colour(0xffa4b5c0));
+   g.drawFittedText(juce::String(pos+1),number,juce::Justification::centred,1);
+   if(id&&owner.bypassed){
+    const auto power=content.removeFromRight(std::min(17,content.getWidth())).toFloat().withSizeKeepingCentre(8.f,8.f);
+    const auto led=juce::Colour(owner.bypassed(id)?0xffee424a:0xff69ee72);
+    g.setColour(led.withAlpha(.25f));g.fillEllipse(power.expanded(3.f));
+    g.setColour(led);g.fillEllipse(power);
+    g.setColour(led.brighter(.5f));g.fillEllipse(power.withSizeKeepingCentre(3.f,3.f));
+   }
+   const auto label=id&&owner.label?owner.label(id):juce::String("+");
+   g.setColour(id?juce::Colour(0xffebeff2):juce::Colour(0xff8a98a2));
+   g.setFont(juce::FontOptions(id?13.f:21.f,id?juce::Font::bold:juce::Font::plain));
+   g.drawFittedText(label,content.reduced(4,0),id?juce::Justification::centredLeft:juce::Justification::centred,1,.65f);
+   return;
+  }
   g.setColour(juce::Colour(0xff05090d));g.fillRoundedRectangle(r,5);
   auto inner=r.reduced(2);
   g.setGradientFill({juce::Colour(id?0xff273640:0xff1d242a),inner.getTopLeft(),juce::Colour(0xff080e13),inner.getBottomLeft(),false});g.fillRoundedRectangle(inner,4);
@@ -29,7 +60,14 @@ class RackTiles final:public juce::Component,public juce::DragAndDropContainer {
  }
  void mouseEnter(const juce::MouseEvent&) override {hover=true;repaint();}
  void mouseExit(const juce::MouseEvent&) override {hover=false;repaint();}
- void mouseDown(const juce::MouseEvent& e) override {if(!e.mods.isLeftButtonDown())return;owner.selected=owner.order.slots()[pos];if(owner.onSelect)owner.onSelect(owner.selected,pos);owner.repaintTiles();}
+ void mouseDown(const juce::MouseEvent& e) override {
+  if(!e.mods.isLeftButtonDown())return;
+  const auto id=owner.order.slots()[pos];
+  if(owner.vertical&&id&&owner.onToggle&&e.x>=getWidth()-26){owner.onToggle(id);owner.repaintTiles();return;}
+  owner.selected=id;
+  if(owner.onSelect)owner.onSelect(id,pos);
+  owner.repaintTiles();
+ }
  void mouseDrag(const juce::MouseEvent& e) override {if(e.mods.isLeftButtonDown()&&e.getDistanceFromDragStart()>5&&owner.order.slots()[pos]&&!owner.isDragAndDropActive())owner.startDragging(juce::var(pos),this);}
  bool isInterestedInDragSource(const SourceDetails& d) override {auto* p=d.sourceComponent.get();return p&&p->getParentComponent()==&owner&&d.description.isInt()&&int(d.description)>=0&&int(d.description)<10;}
  void itemDragEnter(const SourceDetails&)override{target=true;repaint();}void itemDragExit(const SourceDetails&)override{target=false;repaint();}
@@ -38,8 +76,11 @@ class RackTiles final:public juce::Component,public juce::DragAndDropContainer {
 public:
  explicit RackTiles(const RackOrder& model):order(model){for(int i=0;i<10;++i){tiles[i]=std::make_unique<Tile>(*this,i);addAndMakeVisible(*tiles[i]);}}
  std::function<void(int,int)> onMove;std::function<void(RackOrder::Id,int)> onSelect;std::function<juce::String(RackOrder::Id)> label;
+ std::function<void(RackOrder::Id)> onToggle;
+ std::function<bool(RackOrder::Id)> bypassed;
  void setSelection(RackOrder::Id id){selected=id;repaintTiles();}
  void setSkin(juce::Image skin){slotSkin=std::move(skin);repaintTiles();}
+ void setVertical(bool value){vertical=value;resized();repaintTiles();}
  void paintSkin(juce::Graphics& g,juce::Rectangle<float> r){
   // Blank areas from approved slot_empty.png; never paint its baked label.
   if(slotSkin.isValid()&&slotSkin.getWidth()==356&&slotSkin.getHeight()==58&&r.getWidth()>48){
@@ -51,6 +92,12 @@ public:
   }else{g.setColour(juce::Colour(0xff20252b));g.fillRoundedRectangle(r,5);}
  }
  void repaintTiles(){for(auto& t:tiles)t->repaint();}
- void resized()override{for(int i=0;i<10;++i){const int x=i*getWidth()/10,next=(i+1)*getWidth()/10;tiles[i]->setBounds(x,0,next-x,getHeight());}}
+ void resized()override{
+  for(int i=0;i<10;++i){
+   if(vertical){const int y=i*getHeight()/10,next=(i+1)*getHeight()/10;tiles[i]->setBounds(0,y,getWidth(),next-y);}
+   else{const int x=i*getWidth()/10,next=(i+1)*getWidth()/10;tiles[i]->setBounds(x,0,next-x,getHeight());}
+  }
+ }
 private:juce::Image slotSkin;const RackOrder& order;RackOrder::Id selected=0;std::array<std::unique_ptr<Tile>,10> tiles;
+ bool vertical=false;
 };}

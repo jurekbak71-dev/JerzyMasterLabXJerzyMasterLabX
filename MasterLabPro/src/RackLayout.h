@@ -9,6 +9,12 @@ inline constexpr std::array<Rect,9> rackLayout{{
  {12,10,1576,52},{12,72,1248,210},{12,292,1248,200},
  {1270,72,154,420},{1434,72,154,420},{12,502,1576,136},
  {12,648,1576,302},{12,960,1576,30},{24,680,1552,40}}};
+// Approved GUI 02, normalized from the pinned 1586 x 992 master image.
+inline constexpr std::array<Rect,8> signalRailLayout{{
+ {3,2,1594,82},{269,100,741,615},{269,724,741,214},
+ {1358,100,117,838},{1479,100,118,838},{3,100,260,838},
+ {1018,100,334,838},{3,948,1594,47}
+}};
 inline constexpr Rect scale(Rect r,int w,int h) noexcept {
  const auto x=r.x*w/1600,y=r.y*h/1000;
  return {x,y,(r.x+r.w)*w/1600-x,(r.y+r.h)*h/1000-y};

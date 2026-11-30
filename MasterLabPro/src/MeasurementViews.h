@@ -7,7 +7,9 @@ namespace ml {
 // All setters called on GUI thread, with measured data from a separate producer.
 class StereoLevelMeter final:public juce::Component {
  StereoLevels levels;
+ juce::Colour accent{0xff40e473};
 public:void setLevels(StereoLevels l){levels=l;repaint();}
+ void setAccent(juce::Colour colour){accent=colour;repaint();}
  void paint(juce::Graphics& g)override{
   const auto bounds=getLocalBounds().toFloat();
   g.fillAll(juce::Colour(0xff10161b));
@@ -28,7 +30,7 @@ public:void setLevels(StereoLevels l){levels=l;repaint();}
    g.setColour(juce::Colour(0xff020405));g.fillRoundedRectangle(bar.expanded(1),2);
    for(int i=0;i<60;++i){
     const float db=-60.f+i,step=bar.getHeight()/60;
-    const auto colour=db>=-3?juce::Colour(0xffed3832):db>=-12?juce::Colour(0xffedbd36):juce::Colour(0xff40e473);
+    const auto colour=db>=-3?juce::Colour(0xffed3832):db>=-12?juce::Colour(0xffedbd36):accent;
     const bool lit=levels.peak[c]>=db;
     g.setColour(lit?colour:colour.withMultipliedBrightness(.12f));
     g.fillRect(bar.getX(),bar.getBottom()-(i+1)*step,bar.getWidth(),std::max(0.f,step*.73f));

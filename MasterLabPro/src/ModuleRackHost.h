@@ -43,6 +43,8 @@ public:
  bool add(std::size_t typeIndex,uint64_t id,uint32_t lane=10){collectRetired();if(typeIndex>=types.size()||!id||find(id))return false;std::array<bool,10> used{};for(const auto& item:instances)if(item.id&&item.lane<10)used[item.lane]=true;for(const auto& missing:unavailableStates)if(missing.lane<10)used[missing.lane]=true;if(lane==10){for(uint32_t i=0;i<10;++i)if(!used[i]){lane=i;break;}}if(lane>=10||used[lane])return false;for(auto& item:instances)if(!item.id){std::string error;auto* handle=types[typeIndex].library->create(error);if(!handle){errors.push_back(error);return false;}if(types[typeIndex].library->api()->prepare(handle,sampleRate,maximumFrames,2)!=MLP_OK){types[typeIndex].library->destroy(handle);errors.push_back("module prepare failed");return false;}item={id,&types[typeIndex],handle,false,false,lane,0};return true;}return false;}
  bool remove(uint64_t id)noexcept{auto* item=find(id);if(!item)return false;item->removed=true;return true;}
  bool setBypass(uint64_t id,bool bypass)noexcept{auto* item=find(id);if(!item||item->removed)return false;item->bypass=bypass;return true;}
+ bool isBypassed(uint64_t id)const noexcept{const auto* item=find(id);return item&&item->bypass;}
+ void setRackBypass(bool enabled)noexcept{rackBypass=enabled;}
  bool setParameter(uint64_t id,uint32_t parameter,double value)noexcept{auto* item=find(id);return item&&!item->removed&&item->type->library->api()->set_parameter(item->handle,parameter,value)==MLP_OK;}
  bool getParameter(uint64_t id,uint32_t parameter,double& value)const noexcept{const auto* item=find(id);return item&&!item->removed&&item->type->library->api()->get_parameter(item->handle,parameter,&value)==MLP_OK;}
  uint32_t automationLane(uint64_t id)const noexcept{const auto* item=find(id);return item&&!item->removed?item->lane:10;}
@@ -70,12 +72,12 @@ public:
   if(!item||item->removed)return false;
   const auto read=item->type->library->stabilizerResponse();
   if(!read||read(item->handle,response.data(),MLP_STABILIZER_RESPONSE_SIZE)!=MLP_OK)return false;
-  if(item->bypass)response.back()=1.f;
+  if(item->bypass||rackBypass)response.back()=1.f;
   return true;
  }
  void prepare(double rate,uint32_t maximumBlock){sampleRate=std::clamp(std::isfinite(rate)?rate:44100.,8000.,768000.);maximumFrames=std::clamp<uint32_t>(maximumBlock,1,2048);graph.prepare(maximumFrames);capture.restart(sampleRate);scopeCapture.restart(sampleRate);for(auto& item:instances)if(item.id&&!item.removed)item.type->library->api()->prepare(item.handle,sampleRate,maximumFrames,2);}
  void bindAutomation(const void* context,ReadAutomation reader)noexcept{automationContext=context;readAutomation=reader;}
- bool submit(const RackOrder& order,bool initial=false){GraphSnapshot snapshot;snapshot.revision=++revision;for(auto id:order.slots())if(id)if(auto* item=find(id);item&&!item->removed){snapshot.nodes[snapshot.count++]={id,item->type->library->api(),item->handle,item->bypass,item->type->descriptor,item->lane,automationContext,readAutomation};}if(initial)graph.installWhenStopped(snapshot);else if(!graph.submit(snapshot))return false;for(uint32_t i=0;i<snapshot.count;++i)if(auto* item=find(snapshot.nodes[i].instanceId))item->lastPublished=snapshot.revision;collectRetired();return true;}
+ bool submit(const RackOrder& order,bool initial=false){GraphSnapshot snapshot;snapshot.revision=++revision;for(auto id:order.slots())if(id)if(auto* item=find(id);item&&!item->removed){snapshot.nodes[snapshot.count++]={id,item->type->library->api(),item->handle,rackBypass||item->bypass,item->type->descriptor,item->lane,automationContext,readAutomation};}if(initial)graph.installWhenStopped(snapshot);else if(!graph.submit(snapshot))return false;for(uint32_t i=0;i<snapshot.count;++i)if(auto* item=find(snapshot.nodes[i].instanceId))item->lastPublished=snapshot.revision;collectRetired();return true;}
  void setAnalysis(uint64_t id,bool module,bool listen)noexcept{analysisId.store(id,std::memory_order_release);moduleAnalysis.store(module,std::memory_order_release);listenDelta.store(listen,std::memory_order_release);}
  bool process(float* left,float* right,std::size_t frames)noexcept{
   if(!left)return false;
@@ -102,6 +104,7 @@ public:
  void clearInstancesWhenStopped()noexcept{resetGraphWhenStopped();for(auto& item:instances)if(item.id&&item.type&&item.handle){item.type->library->destroy(item.handle);item={};}}
  void shutdownWhenStopped()noexcept{clearInstancesWhenStopped();types.clear();}
 private:
+ bool rackBypass=false;
  void reclaimRemoved()noexcept{for(auto& item:instances)if(item.id&&item.removed&&item.lastPublished<=retiredThrough){item.type->library->destroy(item.handle);item={};}}
  bool processChunk(float* left,float* right,uint32_t frames)noexcept{
   for(uint32_t i=0;i<frames;++i){raw[0][i]=std::isfinite(left[i])?left[i]:0.f;raw[1][i]=right&&std::isfinite(right[i])?right[i]:raw[0][i];}

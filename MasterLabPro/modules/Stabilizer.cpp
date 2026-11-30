@@ -12,34 +12,39 @@
 namespace {
 constexpr uint32_t parameterCount=MLP_STABILIZER_PARAMETER_COUNT;
 constexpr uint32_t bandCount=MLP_STABILIZER_BAND_COUNT;
-constexpr std::array<double,parameterCount> minimum{0.,0.,50.,0.,0.,0.,0.,0.,0.,0.};
-constexpr std::array<double,parameterCount> maximum{100.,12.,2000.,100.,12.,1.,100.,100.,100.,1.};
+constexpr std::array<double,parameterCount> minimum{0.,0.,50.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.};
+constexpr std::array<double,parameterCount> maximum{100.,12.,2000.,100.,12.,1.,100.,100.,100.,1.,2.,3.,1.};
 // Match the legacy MasterLabX starting point: the module has audible authority
 // when inserted, while the host can still set Amount to zero for a true neutral.
-constexpr std::array<double,parameterCount> defaults{25.,0.,400.,55.,6.,0.,100.,100.,100.,0.};
+constexpr std::array<double,parameterCount> defaults{25.,0.,400.,55.,6.,0.,100.,100.,100.,0.,0.,0.,1.};
 constexpr std::array<const char*,parameterCount> names{
- "Amount","Sensitivity","Speed","Band Smoothing","Max Correction","Mode","Low","Mid","High","Bypass"
+ "Amount","Sensitivity","Speed","Band Smoothing","Max Correction","Mode","Low","Mid","High","Bypass",
+ "Tonal Profile","Authority","Tame Transients"
 };
-constexpr std::array<const char*,parameterCount> units{"%","dB","ms","%","dB","","%","%","%",""};
+constexpr std::array<const char*,parameterCount> units{"%","dB","ms","%","dB","","%","%","%","","","",""};
+constexpr bool discrete(uint32_t index){return index==5||index>=9;}
 constexpr std::array<double,bandCount> bandCenters{40.,70.,125.,220.,400.,700.,1250.,2200.,4000.,7000.,12000.,17000.};
 constexpr auto makeParameters(){
  std::array<MlpParameterDescriptor,parameterCount> out{};
  for(uint32_t i=0;i<parameterCount;++i){
   uint32_t flags=MLP_PARAMETER_AUTOMATABLE;
   if(i==2)flags|=MLP_PARAMETER_LOGARITHMIC;
-  if(i==5||i==9)flags|=MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM;
+  if(discrete(i))flags|=MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM;
   const double neutral=i==0?0.:defaults[i];
-  out[i]={sizeof(MlpParameterDescriptor),i+1,flags,0,names[i],units[i],minimum[i],maximum[i],defaults[i],neutral,(i==5||i==9)?1.:0.,i==2?40.:20.};
+  out[i]={sizeof(MlpParameterDescriptor),i+1,flags,0,names[i],units[i],minimum[i],maximum[i],defaults[i],neutral,discrete(i)?1.:0.,i==2?40.:20.};
  }
  return out;
 }
 constexpr auto parameters=makeParameters();
 constexpr MlpModuleDescriptor descriptor{
- sizeof(MlpModuleDescriptor),MLP_ABI_MAJOR,MLP_ABI_MINOR,1,MLP_STABILIZER_TYPE_HI,MLP_STABILIZER_TYPE_LO,
+ sizeof(MlpModuleDescriptor),MLP_ABI_MAJOR,MLP_ABI_MINOR,2,MLP_STABILIZER_TYPE_HI,MLP_STABILIZER_TYPE_LO,
  MLP_CAP_STATE|MLP_CAP_STEREO|MLP_CAP_CONCURRENT_STATE_READ,2,2,parameterCount,0,
  "Stabilizer","Adaptive 12-band tonal stabilizer with bounded correction","Dynamics",parameters.data()
 };
 constexpr uint32_t stateBytes=4+4*parameterCount;
+constexpr uint32_t legacyStateBytes=4+4*10;
+constexpr std::array<float,4> authorityScale{1.f,.75f,1.35f,1.8f};
+constexpr std::array<float,4> authorityLimit{12.f,4.f,9.f,12.f};
 static_assert(std::atomic<float>::is_always_lock_free&&sizeof(float)==4);
 
 float clean(float value) noexcept{return std::isfinite(value)?std::clamp(value,-64.f,64.f):0.f;}
@@ -71,6 +76,7 @@ struct MlpInstance {
  std::atomic<uint32_t> responseRevision{0};
  double rate=48000.;
  float parameterSmoothing=0.f,bypass=0.f;
+ float fullEnergy=0.f,transientPeak=0.f,peakDecay=0.f;
  uint32_t maximumFrames=0,framesSinceUpdate=0,activeBands=bandCount;
  MlpInstance() noexcept {for(uint32_t i=0;i<parameterCount;++i)targets[i].store(float(defaults[i]),std::memory_order_relaxed);}
 };
@@ -102,6 +108,7 @@ void MLP_CALL reset(MlpInstance* p){
  if(!p)return;
  p->energy={};p->gainDb={};p->targetDb={};p->bypass=0.f;p->framesSinceUpdate=0;
  p->detectors={};p->filters={};
+ p->fullEnergy=p->transientPeak=0.f;
  for(uint32_t channel=0;channel<2;++channel)for(uint32_t band=0;band<bandCount;++band){
   p->detectors[channel][band].notch(p->rate,bandCenters[band],1.4);
   p->filters[channel][band].bell(p->rate,bandCenters[band],0.,1.4);
@@ -113,12 +120,13 @@ MlpResult MLP_CALL prepare(MlpInstance* p,double rate,uint32_t maximumFrames,uin
  if(!p||!std::isfinite(rate)||rate<8000.||rate>768000.||!maximumFrames||channels!=2)return MLP_ERROR_ARGUMENT;
  p->rate=rate;p->maximumFrames=maximumFrames;
  p->parameterSmoothing=float(-std::expm1(-1./(rate*.02)));
+ p->peakDecay=float(std::exp(-1./(rate*.01)));
  updateCoefficients(*p);reset(p);return MLP_OK;
 }
 MlpResult MLP_CALL setParameter(MlpInstance* p,uint32_t id,double value){
  if(!p||!id||id>parameterCount||!std::isfinite(value))return MLP_ERROR_ARGUMENT;
  const uint32_t index=id-1;
- const double bounded=std::clamp((index==5||index==9)?std::round(value):value,minimum[index],maximum[index]);
+ const double bounded=std::clamp(discrete(index)?std::round(value):value,minimum[index],maximum[index]);
  p->targets[index].store(float(bounded),std::memory_order_relaxed);return MLP_OK;
 }
 MlpResult MLP_CALL getParameter(const MlpInstance* p,uint32_t id,double* value){
@@ -134,7 +142,13 @@ void updateCorrection(MlpInstance& p) noexcept{
  for(uint32_t i=0;i<p.activeBands;++i){sum+=p.energy[i];peak=std::max(peak,p.energy[i]);}
  const double mean=sum/double(p.activeBands);
  if(mean<1e-18||peak<1e-18){p.targetDb={};return;}
- const float amount=p.values[0]*.01f,sensitivity=p.values[1],maximumCorrection=p.values[4];
+ const auto authority=size_t(p.values[11]);
+ const auto profile=int(p.values[10]);
+ const float amount=p.values[0]*.01f,sensitivity=p.values[1];
+ const float maximumCorrection=std::min(p.values[4]*authorityScale[authority],authorityLimit[authority]);
+ const float crest=p.transientPeak/std::sqrt(std::max(1e-18f,p.fullEnergy));
+ const float protection=std::lerp(1.f,std::clamp(1.25f-.25f*crest,.25f,1.f),p.values[12]);
+ const float support=authority==0?1.f:std::clamp(float((1.-peak/sum)*1.35),.35f,1.f);
  const float smoothing=p.values[3]*.01f;
  std::array<float,bandCount> raw{};
  for(uint32_t i=0;i<p.activeBands;++i){
@@ -142,12 +156,13 @@ void updateCorrection(MlpInstance& p) noexcept{
    // Stabilize around the measured mean, as in the legacy MasterLabX
    // octave-band equalizer. Shape can correct both directions. Cut only
    // attenuates bands above the mean. Sensitivity is a dB dead-zone.
-   const float difference=float(5.*std::log10(std::max(1e-18,double(mean)/p.energy[i])));
+   const double tilt=profile==1?(i<4?1.6:(i>8?.85:1.)):(profile==2&&i>7?.65:1.);
+   const float difference=float(5.*std::log10(std::max(1e-18,mean*tilt/p.energy[i])));
    const float magnitude=std::max(0.f,std::abs(difference)-sensitivity);
-   float correction=std::copysign(std::min(maximumCorrection,magnitude),difference);
+   float correction=std::copysign(std::min(maximumCorrection,magnitude*authorityScale[authority]),difference);
    if(p.values[5]>.5f)correction=std::min(0.f,correction);
   const float region=i<4?p.values[6]*.01f:(i<8?p.values[7]*.01f:p.values[8]*.01f);
-  raw[i]=correction*amount*region;
+  raw[i]=correction*amount*region*protection*support;
  }
  for(uint32_t i=0;i<p.activeBands;++i){
   const float previous=i?raw[i-1]:raw[i],next=i+1<p.activeBands?raw[i+1]:raw[i];
@@ -164,8 +179,12 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
  const float bypassTarget=targets[9];
  bool responseUpdated=false;
  for(uint32_t frame=0;frame<ctx->frames;++frame){
-  for(uint32_t i=0;i<parameterCount;++i)p->values[i]=smoother(p->values[i],targets[i],p->parameterSmoothing);
+  for(uint32_t i=0;i<parameterCount;++i)
+   p->values[i]=i==10||i==11?targets[i]:smoother(p->values[i],targets[i],p->parameterSmoothing);
   const float input[2]{clean(ctx->audio[0][frame]),clean(ctx->audio[1][frame])};
+  const float power=(input[0]*input[0]+input[1]*input[1])*.5f;
+  p->fullEnergy=std::lerp(p->fullEnergy,power,detectorAlpha);
+  p->transientPeak=std::max({std::abs(input[0]),std::abs(input[1]),p->transientPeak*p->peakDecay});
   std::array<std::array<float,bandCount>,2> bands{};
   for(uint32_t channel=0;channel<2;++channel)for(uint32_t band=0;band<bandCount;++band)
     bands[channel][band]=input[channel]-p->detectors[channel][band].tick(input[channel]);
@@ -179,15 +198,14 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
    const float speed=std::max(.05f,p->values[2]*.001f);
    const float release=float(-std::expm1(-64./(p->rate*speed)));
    const float attack=float(-std::expm1(-64./(p->rate*.025)));
-   const float maximumReduction=p->values[4];
    for(uint32_t i=0;i<bandCount;++i){
     const float coefficient=p->targetDb[i]<p->gainDb[i]?attack:release;
     p->gainDb[i]=smoother(p->gainDb[i],p->targetDb[i],coefficient);
     // Shape is bidirectional; Cut is strictly attenuating.  The previous
     // bounds were reversed, which silently disabled all positive correction
     // in the normal Shape mode.
-    p->gainDb[i]=std::clamp(p->gainDb[i],-maximumReduction,
-      p->values[5]>.5f?0.f:maximumReduction);
+    // Slew into a new authority setting without jumping the live filter gains.
+    p->gainDb[i]=std::clamp(p->gainDb[i],-12.f,p->values[5]>.5f?0.f:12.f);
     for(uint32_t channel=0;channel<2;++channel)
       p->filters[channel][i].bell(p->rate,bandCenters[i],p->gainDb[i],1.4);
    }
@@ -221,14 +239,14 @@ MlpResult MLP_CALL saveState(const MlpInstance* p,void* destination,uint32_t cap
  return MLP_OK;
 }
 MlpResult MLP_CALL loadState(MlpInstance* p,const void* source,uint32_t bytes){
- if(!p||!source||bytes!=stateBytes)return MLP_ERROR_ARGUMENT;
+ if(!p||!source||(bytes!=stateBytes&&bytes!=legacyStateBytes))return MLP_ERROR_ARGUMENT;
  const auto* input=static_cast<const uint8_t*>(source);
  const auto read=[&](size_t offset){uint32_t value=0;for(unsigned i=0;i<4;++i)value|=uint32_t(input[offset+i])<<(8*i);return value;};
  if(read(0)!=0x3154534du)return MLP_ERROR_STATE;
  std::array<float,parameterCount> values{};
- for(uint32_t i=0;i<parameterCount;++i){
+ for(uint32_t i=0;i<(bytes-4)/4;++i){
   values[i]=std::bit_cast<float>(read(4+4*i));
-  if(!std::isfinite(values[i])||values[i]<minimum[i]||values[i]>maximum[i]||((i==5||i==9)&&std::round(values[i])!=values[i]))return MLP_ERROR_STATE;
+  if(!std::isfinite(values[i])||values[i]<minimum[i]||values[i]>maximum[i]||(discrete(i)&&std::round(values[i])!=values[i]))return MLP_ERROR_STATE;
  }
  for(uint32_t i=0;i<parameterCount;++i)p->targets[i].store(values[i],std::memory_order_relaxed);
  return MLP_OK;

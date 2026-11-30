@@ -37,7 +37,7 @@ private:
 };
 
 // Time only contributes to the decaying magnitude. X is frequency in every row.
-inline std::array<juce::Image,3> renderSpectralCurtain(const AnalysisHistory& history){
+inline std::array<juce::Image,3> renderSpectralCurtain(const AnalysisHistory& history,bool laboratoryPalette=false){
  constexpr int width=384,height=40;
  std::array<std::array<float,AnalysisHistory::height>,3> energy{};
  const double nyquist=std::min(20000.,history.sampleRate()*.5);
@@ -52,7 +52,9 @@ inline std::array<juce::Image,3> renderSpectralCurtain(const AnalysisHistory& hi
     energy[trace][frequency]=std::max(energy[trace][frequency],std::clamp(magnitude,0.f,1.f)*weight);
    }
  }
- const juce::Colour cold(0xff0b102b),violet(0xff6636bc),hot(0xffdf4238),bright(0xffffdf72);
+ const juce::Colour cold(laboratoryPalette?0xff0c0a23:0xff0b102b);
+ const juce::Colour violet(laboratoryPalette?0xff194a83:0xff6636bc);
+ const juce::Colour hot(laboratoryPalette?0xff16d7e5:0xffdf4238),bright(0xffffdf72);
  std::array<juce::Image,3> images;
  for(size_t trace=0;trace<images.size();++trace){
   images[trace]=juce::Image(juce::Image::RGB,width,height,true);

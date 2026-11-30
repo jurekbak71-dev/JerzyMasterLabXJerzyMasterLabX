@@ -48,12 +48,15 @@ public:
   g.drawRoundedRectangle(face,3,1);
   }
   auto label=getLocalBounds().reduced(6,1);
-  const auto led=label.removeFromLeft(15).toFloat().withSizeKeepingCentre(7,7);
+  const bool showLed=alwaysLit||label.getWidth()>=32;
+  const auto led=(showLed?label.removeFromLeft(15):juce::Rectangle<int>{}).toFloat().withSizeKeepingCentre(7,7);
   const auto colour=alwaysLit?indicator:active?accent:juce::Colour(0xff30383c);
-  g.setColour(juce::Colour(0xff080b0d));g.fillEllipse(led.expanded(2));
-  if(alwaysLit||active){g.setColour(colour.withAlpha(.23f));g.fillEllipse(led.expanded(4));}
-  g.setColour(colour);g.fillEllipse(led);
-  g.setColour(colour.brighter(.4f));g.fillEllipse(led.withSizeKeepingCentre(3,3));
+  if(showLed){
+   g.setColour(juce::Colour(0xff080b0d));g.fillEllipse(led.expanded(2));
+   if(alwaysLit||active){g.setColour(colour.withAlpha(.23f));g.fillEllipse(led.expanded(4));}
+   g.setColour(colour);g.fillEllipse(led);
+   g.setColour(colour.brighter(.4f));g.fillEllipse(led.withSizeKeepingCentre(3,3));
+  }
   g.setColour(juce::Colours::whitesmoke.withAlpha(enabled?1.f:.40f));
   g.setFont(juce::FontOptions(juce::jlimit(9.f,12.f,face.getHeight()*.46f),juce::Font::bold));
   g.drawFittedText(getButtonText(),label,juce::Justification::centred,1,.66f);

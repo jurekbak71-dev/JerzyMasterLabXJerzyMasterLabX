@@ -163,6 +163,8 @@ jobs:
             stereo-architect-*.png
             spectral-eq-*.png
             dynamic-eq-*.png
+            stabilizer-module-focus.png
+            masterlabpro-option-02-*.png
             reports/input-compressor-transfer.csv
             reports/input-compressor-transfer.csv.bands.csv
             reports/input-compressor-dsp.log

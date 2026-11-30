@@ -32,6 +32,12 @@ int main(int argc,char** argv){
  if(!descriptor||descriptor->type_id_hi!=MLP_STABILIZER_TYPE_HI||descriptor->type_id_lo!=MLP_STABILIZER_TYPE_LO||
     descriptor->parameter_count!=MLP_STABILIZER_PARAMETER_COUNT||descriptor->minimum_channels!=2||descriptor->maximum_channels!=2)return 3;
  if(api.prepare(h.instance,48000,128,2)!=MLP_OK||api.get_latency_samples(h.instance)!=0)return 4;
+ if(api.set_parameter(h.instance,11,0.)!=MLP_OK||
+    api.set_parameter(h.instance,12,0.)!=MLP_OK||
+    api.set_parameter(h.instance,13,0.)!=MLP_OK){
+  std::cerr<<"Missing tonal profile, correction authority or transient protection\n";
+  return 23;
+ }
  double defaultAmount=0.;
  if(api.get_parameter(h.instance,1,&defaultAmount)!=MLP_OK||std::abs(defaultAmount-25.)>1e-6)return 4;
  if(api.set_parameter(h.instance,1,0.)!=MLP_OK)return 4;
@@ -110,6 +116,14 @@ int main(int argc,char** argv){
             (1.+double(c[3])*z+double(c[4])*z2);
  }
  if(std::abs(std::abs(transfer)-stabilized[1]/stabilized[0])>.02)return 21;
+ if(api.set_parameter(h.instance,12,1.)!=MLP_OK)return 24;
+ api.reset(h.instance);
+ const auto cleanAuthority=runTone(2500.,.35,1000,800);
+ if(api.set_parameter(h.instance,12,3.)!=MLP_OK)return 25;
+ api.reset(h.instance);
+ const auto extremeAuthority=runTone(2500.,.35,1000,800);
+ if(!(extremeAuthority[1]<cleanAuthority[1]*.98))return 26;
+ if(api.set_parameter(h.instance,12,0.)!=MLP_OK)return 27;
  if(api.set_parameter(h.instance,2,12.)!=MLP_OK)return 9;
  api.reset(h.instance);
  const auto insensitive=runTone(2500.,.35,1000,800);
@@ -123,6 +137,12 @@ int main(int argc,char** argv){
  if(api.save_state(h.instance,state.data(),uint32_t(state.size()),&written)!=MLP_OK||written!=state.size())return 13;
  if(api.set_parameter(h.instance,1,0.)!=MLP_OK||api.load_state(h.instance,state.data(),written)!=MLP_OK)return 14;
  double restored=0;if(api.get_parameter(h.instance,1,&restored)!=MLP_OK||restored!=100.)return 15;
+ if(api.set_parameter(h.instance,11,2.)!=MLP_OK||
+    api.set_parameter(h.instance,12,3.)!=MLP_OK||
+    api.set_parameter(h.instance,13,1.)!=MLP_OK||
+    api.load_state(h.instance,state.data(),44)!=MLP_OK)return 28;
+ for(uint32_t id:{11u,12u,13u})
+  if(api.get_parameter(h.instance,id,&restored)!=MLP_OK||restored!=0.)return 29;
  state[0]^=0xff;if(api.load_state(h.instance,state.data(),written)==MLP_OK)return 16;
  for(const double rate:{8000.,44100.,48000.,96000.,192000.})for(const uint32_t size:{1u,17u,64u,127u,128u}){
   if(api.prepare(h.instance,rate,size,2)!=MLP_OK)return 17;
