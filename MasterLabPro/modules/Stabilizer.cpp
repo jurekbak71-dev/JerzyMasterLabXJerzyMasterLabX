@@ -28,7 +28,8 @@ constexpr auto makeParameters(){
   uint32_t flags=MLP_PARAMETER_AUTOMATABLE;
   if(i==2)flags|=MLP_PARAMETER_LOGARITHMIC;
   if(i==5||i==9)flags|=MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM;
-  out[i]={sizeof(MlpParameterDescriptor),i+1,flags,0,names[i],units[i],minimum[i],maximum[i],defaults[i],defaults[i],(i==5||i==9)?1.:0.,i==2?40.:20.};
+  const double neutral=i==0?0.:defaults[i];
+  out[i]={sizeof(MlpParameterDescriptor),i+1,flags,0,names[i],units[i],minimum[i],maximum[i],defaults[i],neutral,(i==5||i==9)?1.:0.,i==2?40.:20.};
  }
  return out;
 }
