@@ -415,12 +415,28 @@ int main(int argc,char** argv){
  stabilizerParameters.getUnchecked(4)->setValueNotifyingHost(.5f);
  juce::AudioBuffer<float> stabilizerAudio(2,256);juce::MidiBuffer stabilizerMidi;
  for(int block=0;block<64;++block){
-  for(int i=0;i<stabilizerAudio.getNumSamples();++i){const float sample=.2f*std::sin(float(2.*std::numbers::pi*2500.*double(block*stabilizerAudio.getNumSamples()+i)/48000.));stabilizerAudio.setSample(0,i,sample);stabilizerAudio.setSample(1,i,sample);}
+  for(int i=0;i<stabilizerAudio.getNumSamples();++i){
+   const double time=double(block*stabilizerAudio.getNumSamples()+i)/48000.;
+   float sample=0.f;
+   for(double hz:{70.,125.,220.,400.,700.,1250.,2500.,4000.,7000.,12000.})
+    sample+=(hz==2500.?.24f:.025f)*float(std::sin(2.*std::numbers::pi*hz*time));
+   stabilizerAudio.setSample(0,i,sample);stabilizerAudio.setSample(1,i,sample);
+  }
   stabilizer->processBlock(stabilizerAudio,stabilizerMidi);if(block%8==7)juce::Timer::callPendingTimersSynchronously();
  }
  for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
  auto* visualizer=named(*stabilizerPanel,"Stabilizer Visualizer");if(!visualizer||visualizer->getComponentID()!="stabilizer-visualizer-live"){std::cerr<<"Stabilizer visualizer did not receive the module's live input/output analysis\n";return 117;}
+ const auto compactHeight=visualizer->getHeight();
+ ml::StudioButton* stabilizerFocus=nullptr;
+ for(int i=0;i<stabilizerPanel->getNumChildComponents();++i)
+  if(auto* control=dynamic_cast<ml::StudioButton*>(stabilizerPanel->getChildComponent(i));
+     control&&control->getButtonText()=="MODULE FOCUS")stabilizerFocus=control;
+ if(!stabilizerFocus)return 118;
+ click(*stabilizerFocus);
+ if(visualizer->getHeight()<=compactHeight||tiles->isVisible())return 119;
  if(!saveSnapshot(*editor,"stabilizer-module-focus.png"))return 116;
+ click(*stabilizerFocus);
+ if(!tiles->isVisible())return 120;
  editor.reset();stabilizer->releaseResources();
  std::cout<<"PASS Stabilizer editor, host automation, neutral reset and render\n";
 }

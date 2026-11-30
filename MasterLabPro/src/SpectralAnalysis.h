@@ -21,6 +21,24 @@ inline float spectrumDbForDisplay(const Spectrum& spectrum,double bin) noexcept 
  const double power=std::lerp(smoothAt(first),smoothAt(std::min(first+1,int(fftBins-1))),fraction);
  return float(10.*std::log10(std::max(power,1.e-16)));
 }
+// Display-only 1/6-octave triangular smoothing, in linear power.
+inline float stabilizerDisplayDb(const Spectrum& spectrum,double bin) noexcept {
+ if(!std::isfinite(bin))return -120.f;
+ bin=std::clamp(bin,1.,double(fftBins-1));
+ const double radius=bin*0.05776;
+ if(radius<2.)return spectrumDbForDisplay(spectrum,bin);
+ const int first=std::max(1,int(std::ceil(bin-radius)));
+ const int last=std::min(int(fftBins-1),int(std::floor(bin+radius)));
+ double power=0.,weightSum=0.;
+ for(int k=first;k<=last;++k){
+  const double weight=1.-std::abs(bin-k)/radius;
+  power+=weight*std::pow(10.,std::clamp(double(spectrum[size_t(k)]),-160.,24.)*.1);
+  weightSum+=weight;
+ }
+ const float smoothed=float(10.*std::log10(power/weightSum));
+ if(radius>=4.)return smoothed;
+ return std::lerp(spectrumDbForDisplay(spectrum,bin),smoothed,float((radius-2.)*.5));
+}
 struct AnalysisFrame {
  std::array<std::array<Samples,2>,3> samples{};
  double sampleRate=44100;

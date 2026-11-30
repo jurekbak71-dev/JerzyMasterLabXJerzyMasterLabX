@@ -2,6 +2,7 @@
 #include "ModuleAbiValidation.h"
 #include "../sdk/masterlabpro_input_compressor.h"
 #include "../sdk/masterlabpro_dynamic_eq.h"
+#include "../sdk/masterlabpro_stabilizer.h"
 #include <filesystem>
 #include <string>
 
@@ -20,7 +21,9 @@ public:
  using ReadDynamics=uint64_t (MLP_CALL *)(const MlpInstance*,uint32_t);
  ReadDynamics dynamics()const noexcept{return readDynamics;}
  MlpReadDynamicEqV1 dynamicEq()const noexcept{return readDynamicEq;}
+ MlpReadStabilizerResponseV1 stabilizerResponse()const noexcept{return readStabilizerResponse;}
 private:
+ MlpReadStabilizerResponseV1 readStabilizerResponse=nullptr;
  MlpReadGainReductionV1 readReduction=nullptr;
  ReadDynamics readDynamics=nullptr;
  MlpReadDynamicEqV1 readDynamicEq=nullptr;

@@ -65,6 +65,14 @@ public:
   const auto read=item->type->library->dynamicEq();
   return read?read(item->handle,band):0.f;
  }
+ bool stabilizerResponse(uint64_t id,std::array<float,MLP_STABILIZER_RESPONSE_SIZE>& response)const noexcept{
+  const auto* item=find(id);
+  if(!item||item->removed)return false;
+  const auto read=item->type->library->stabilizerResponse();
+  if(!read||read(item->handle,response.data(),MLP_STABILIZER_RESPONSE_SIZE)!=MLP_OK)return false;
+  if(item->bypass)response.back()=1.f;
+  return true;
+ }
  void prepare(double rate,uint32_t maximumBlock){sampleRate=std::clamp(std::isfinite(rate)?rate:44100.,8000.,768000.);maximumFrames=std::clamp<uint32_t>(maximumBlock,1,2048);graph.prepare(maximumFrames);capture.restart(sampleRate);scopeCapture.restart(sampleRate);for(auto& item:instances)if(item.id&&!item.removed)item.type->library->api()->prepare(item.handle,sampleRate,maximumFrames,2);}
  void bindAutomation(const void* context,ReadAutomation reader)noexcept{automationContext=context;readAutomation=reader;}
  bool submit(const RackOrder& order,bool initial=false){GraphSnapshot snapshot;snapshot.revision=++revision;for(auto id:order.slots())if(id)if(auto* item=find(id);item&&!item->removed){snapshot.nodes[snapshot.count++]={id,item->type->library->api(),item->handle,item->bypass,item->type->descriptor,item->lane,automationContext,readAutomation};}if(initial)graph.installWhenStopped(snapshot);else if(!graph.submit(snapshot))return false;for(uint32_t i=0;i<snapshot.count;++i)if(auto* item=find(snapshot.nodes[i].instanceId))item->lastPublished=snapshot.revision;collectRetired();return true;}

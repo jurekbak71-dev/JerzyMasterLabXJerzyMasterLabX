@@ -67,6 +67,8 @@ struct MlpInstance {
  std::array<float,parameterCount> values{};
  std::array<std::array<Biquad,bandCount>,2> detectors{},filters{};
  std::array<float,bandCount> energy{},gainDb{},targetDb{};
+ std::array<std::atomic<float>,MLP_STABILIZER_RESPONSE_SIZE> response{};
+ std::atomic<uint32_t> responseRevision{0};
  double rate=48000.;
  float parameterSmoothing=0.f,bypass=0.f;
  uint32_t maximumFrames=0,framesSinceUpdate=0,activeBands=bandCount;
@@ -86,6 +88,16 @@ void updateCoefficients(MlpInstance& p) noexcept{
  while(p.activeBands<bandCount&&bandCenters[p.activeBands]<p.rate*.42)++p.activeBands;
  p.activeBands=std::max(1u,p.activeBands);
 }
+void publishResponse(MlpInstance& p) noexcept{
+ p.responseRevision.fetch_add(1);
+ for(uint32_t band=0;band<bandCount;++band){
+  const auto& f=p.filters[0][band];
+  const std::array coefficients{f.b0,f.b1,f.b2,f.a1,f.a2};
+  for(uint32_t i=0;i<coefficients.size();++i)p.response[5*band+i].store(coefficients[i]);
+ }
+ p.response.back().store(p.bypass);
+ p.responseRevision.fetch_add(1);
+}
 void MLP_CALL reset(MlpInstance* p){
  if(!p)return;
  p->energy={};p->gainDb={};p->targetDb={};p->bypass=0.f;p->framesSinceUpdate=0;
@@ -95,6 +107,7 @@ void MLP_CALL reset(MlpInstance* p){
   p->filters[channel][band].bell(p->rate,bandCenters[band],0.,1.4);
  }
  for(uint32_t i=0;i<parameterCount;++i)p->values[i]=p->targets[i].load(std::memory_order_relaxed);
+ publishResponse(*p);
 }
 MlpResult MLP_CALL prepare(MlpInstance* p,double rate,uint32_t maximumFrames,uint32_t channels){
  if(!p||!std::isfinite(rate)||rate<8000.||rate>768000.||!maximumFrames||channels!=2)return MLP_ERROR_ARGUMENT;
@@ -149,6 +162,7 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
  for(uint32_t i=0;i<parameterCount;++i)targets[i]=p->targets[i].load(std::memory_order_relaxed);
  const float detectorAlpha=float(-std::expm1(-1./(p->rate*std::max(.05,double(targets[2])*.001))));
  const float bypassTarget=targets[9];
+ bool responseUpdated=false;
  for(uint32_t frame=0;frame<ctx->frames;++frame){
   for(uint32_t i=0;i<parameterCount;++i)p->values[i]=smoother(p->values[i],targets[i],p->parameterSmoothing);
   const float input[2]{clean(ctx->audio[0][frame]),clean(ctx->audio[1][frame])};
@@ -160,6 +174,7 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
    p->energy[band]=std::lerp(p->energy[band],power,detectorAlpha);
   }
   if(++p->framesSinceUpdate>=64){
+   responseUpdated=true;
    p->framesSinceUpdate=0;updateCorrection(*p);
    const float speed=std::max(.05f,p->values[2]*.001f);
    const float release=float(-std::expm1(-64./(p->rate*speed)));
@@ -186,6 +201,7 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
   for(uint32_t channel=0;channel<2;++channel)
    ctx->audio[channel][frame]=clean(std::lerp(wet[channel],input[channel],p->bypass));
  }
+ if(responseUpdated)publishResponse(*p);
  return MLP_OK;
 }
 uint32_t MLP_CALL latency(const MlpInstance*){return 0;}
@@ -217,6 +233,15 @@ MlpResult MLP_CALL loadState(MlpInstance* p,const void* source,uint32_t bytes){
  for(uint32_t i=0;i<parameterCount;++i)p->targets[i].store(values[i],std::memory_order_relaxed);
  return MLP_OK;
 }
+}
+
+extern "C" MLP_EXPORT MlpResult MLP_CALL masterlabpro_read_stabilizer_response_v1(
+ const MlpInstance* p,float* destination,uint32_t count){
+ if(!p||!destination||count!=MLP_STABILIZER_RESPONSE_SIZE)return MLP_ERROR_ARGUMENT;
+ const auto revision=p->responseRevision.load();
+ if(revision%2u)return MLP_ERROR_UNSUPPORTED;
+ for(uint32_t i=0;i<count;++i)destination[i]=p->response[i].load();
+ return p->responseRevision.load()==revision?MLP_OK:MLP_ERROR_UNSUPPORTED;
 }
 
 extern "C" MLP_EXPORT MlpResult MLP_CALL masterlabpro_get_module_api(uint32_t major,uint32_t minor,MlpModuleApi* api){

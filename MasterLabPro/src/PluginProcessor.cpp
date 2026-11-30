@@ -121,6 +121,10 @@ public:
  float gainReduction(uint64_t id,uint32_t band){const std::lock_guard<std::mutex> lock(controlMutex);return host->gainReduction(id,band);}
  uint64_t moduleDynamics(uint64_t id,uint32_t band){const std::lock_guard<std::mutex> lock(controlMutex);return host->moduleDynamics(id,band);}
  float dynamicEqActivity(uint64_t id,uint32_t band){const std::lock_guard<std::mutex> lock(controlMutex);return host->dynamicEqActivity(id,band);}
+ bool stabilizerResponse(uint64_t id,std::array<float,MLP_STABILIZER_RESPONSE_SIZE>& response){
+  const std::lock_guard<std::mutex> lock(controlMutex);
+  return host->stabilizerResponse(id,response);
+ }
  uint64_t editorEpoch()const noexcept{return epoch.load();}
 
  void getStateInformation(juce::MemoryBlock& dest) override{
@@ -922,17 +926,55 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
  };
  class Panel final:public juce::Component{
  public:
-  Panel(const PluginProcessor::EditorModuleInfo& info,juce::Image cap,juce::Image pointer,std::function<void()> remove){
+  Panel(const PluginProcessor::EditorModuleInfo& info,juce::Image cap,juce::Image pointer,std::function<void()> remove,
+        std::function<void(bool)> focusChanged={}){
    setName("MasterLabPro Module Panel");stabilizer=info.stabilizer;title.setText(info.name,juce::dontSendNotification);addAndMakeVisible(title);
    for(const auto& parameter:info.parameters)if(parameter.parameter){
-    auto knob=std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,juce::Colour(0xff58bde8),parameter.name,[parameter](float normalized){MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.step=parameter.step;d.flags=parameter.flags;const double value=automationValue(d,normalized);const int decimals=(d.flags&MLP_PARAMETER_INTEGER)?0:2;return juce::String(value,decimals)+(parameter.unit.isEmpty()?juce::String():" "+parameter.unit);});
+    auto knob=std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,juce::Colour(0xff58bde8),parameter.name,[parameter,isStabilizer=stabilizer](float normalized){
+     MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.step=parameter.step;d.flags=parameter.flags;
+     const double value=automationValue(d,normalized);
+     if(isStabilizer&&parameter.name=="Mode")return juce::String(value>.5?"CUT":"SHAPE");
+     if(isStabilizer&&parameter.name=="Bypass")return juce::String(value>.5?"BYPASSED":"ACTIVE");
+     const int decimals=(d.flags&MLP_PARAMETER_INTEGER)?0:2;
+     return juce::String(value,decimals)+(parameter.unit.isEmpty()?juce::String():" "+parameter.unit);
+    });
     controlStrip.addAndMakeVisible(*knob);knobs.push_back(std::move(knob));
    }
    addAndMakeVisible(button);button.onClick=std::move(remove);
-   if(stabilizer){visualizer.setName("Stabilizer Visualizer");visualizer.setComponentID("stabilizer-visualizer-waiting");addAndMakeVisible(visualizer);}
+   if(stabilizer){
+    visualizer.setName("Stabilizer Visualizer");visualizer.setComponentID("stabilizer-visualizer-waiting");
+    addAndMakeVisible(visualizer);addAndMakeVisible(focusButton);
+    focusButton.onClick=[this,callback=std::move(focusChanged)]{
+     focused=!focused;
+     focusButton.setButtonText(focused?"BACK TO RACK":"MODULE FOCUS");
+     if(callback)callback(focused);
+    };
+   }
    addAndMakeVisible(viewport);viewport.setViewedComponent(&controlStrip,false);viewport.setScrollBarsShown(false,true);
   }
-  void resized()override{auto r=getLocalBounds().reduced(4);auto header=r.removeFromTop(24);button.setBounds(header.removeFromRight(110));title.setBounds(header);if(stabilizer){auto graphArea=r.removeFromTop(std::max(90,r.getHeight()*48/100));visualizer.setBounds(graphArea);r.removeFromTop(4);}viewport.setBounds(r);const int cell=stabilizer?juce::jlimit(96,126,r.getWidth()/int(std::max<size_t>(1,knobs.size()))):juce::jlimit(96,180,r.getHeight()+12);const int width=juce::jmax(r.getWidth(),cell*int(knobs.size()));const int height=juce::jmax(1,r.getHeight()-(width>r.getWidth()?viewport.getScrollBarThickness():0));controlStrip.setSize(width,height);auto area=controlStrip.getLocalBounds();for(auto& k:knobs)k->setBounds(area.removeFromLeft(cell).reduced(3,0));}
+  void resized()override{
+   auto area=getLocalBounds().reduced(4);
+   auto header=area.removeFromTop(26);
+   button.setBounds(header.removeFromRight(96));
+   if(stabilizer){
+    focusButton.setBounds(header.removeFromRight(132).reduced(4,0));
+    const int controlsHeight=std::min(area.getHeight()/2,focused?146:104);
+    visualizer.setBounds(area.removeFromTop(std::max(0,area.getHeight()-controlsHeight)));
+    area.removeFromTop(4);
+   }
+   title.setBounds(header.reduced(6,0));
+   viewport.setBounds(area);
+   const auto count=std::max(1,int(knobs.size()));
+   const auto cell=stabilizer?std::max(76,area.getWidth()/count):juce::jlimit(96,180,area.getHeight()+12);
+   const auto width=std::max(area.getWidth(),cell*count);
+   const auto height=std::max(1,area.getHeight()-(width>area.getWidth()?viewport.getScrollBarThickness():0));
+   controlStrip.setSize(width,height);
+   auto controls=controlStrip.getLocalBounds();
+   for(auto& knob:knobs)knob->setBounds(controls.removeFromLeft(cell).reduced(3,0));
+  }
+  void setResponse(const std::array<float,MLP_STABILIZER_RESPONSE_SIZE>& value){
+   response=value;haveResponse=true;visualizer.repaint();
+  }
   void acceptAnalysis(const AnalysisFrame& frame){if(stabilizer&&moduleHistory.accept(frame)){haveSpectrum=true;visualizer.setComponentID("stabilizer-visualizer-live");visualizer.repaint();}}
  private:
   class SpectrumView final:public juce::Component{
@@ -940,21 +982,76 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    explicit SpectrumView(Panel& owner):panel(owner){}
    void paint(juce::Graphics& g)override{
     auto area=getLocalBounds().toFloat().reduced(1.f);g.setColour(juce::Colour(0xff111a22));g.fillRoundedRectangle(area,7.f);g.setColour(juce::Colour(0xff465663));g.drawRoundedRectangle(area,7.f,1.f);
-    auto graph=area.reduced(36.f,24.f);if(graph.getWidth()<20.f||graph.getHeight()<20.f)return;
+    auto graph=area.reduced(36.f,25.f);if(graph.getWidth()<20.f||graph.getHeight()<20.f)return;
+    g.setFont(juce::FontOptions(10.f));
+    const auto legend=[&](const char* text,float x,juce::Colour colour){
+     g.setColour(colour);g.drawText(text,int(graph.getX()+x),int(area.getY()+4),82,15,juce::Justification::centredLeft);
+    };
+    legend("BEFORE",0.f,juce::Colour(0xffe3ad60));
+    legend("AFTER",58.f,juce::Colour(0xff73d6ac));
+    legend("DELTA AUDIO",111.f,juce::Colour(0xffd7a7f5));
+    legend("DSP RESPONSE",196.f,juce::Colour(0xff58bde8));
     for(int db:{-72,-54,-36,-18,0}){const float y=graph.getBottom()-graph.getHeight()*float(db+72)/72.f;g.setColour(db==0?juce::Colour(0xff526772):juce::Colour(0xff263844));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xff91a2ad));g.drawText(juce::String(db),int(area.getX()+4),int(y)-5,25,10,juce::Justification::right);}
     constexpr std::array<float,8> ticks{20.f,50.f,100.f,500.f,1000.f,5000.f,10000.f,20000.f};const double hi=std::min(20000.,panel.moduleHistory.sampleRate()*.5),den=std::log(std::max(hi,21.)/20.);
     for(const float hz:ticks)if(hz<=hi){const float x=graph.getX()+graph.getWidth()*float(std::log(double(hz)/20.)/den);g.setColour(juce::Colour(0xff263844));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xff91a2ad));g.setFont(juce::FontOptions(8.f));g.drawFittedText(hz>=1000.f?juce::String(hz/1000.f,hz>=10000.f?0:1)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+2),40,11),juce::Justification::centred,1,.7f);}
     if(!panel.haveSpectrum){g.setColour(juce::Colour(0xff9aabb5));g.setFont(juce::FontOptions(11.f));g.drawFittedText("PLAY AUDIO TO ANALYZE",graph.toNearestInt(),juce::Justification::centred,1);return;}
-    std::array<juce::Path,2> traces;juce::Path deltaTrace;constexpr int points=320;const double rate=std::max(8000.,panel.moduleHistory.sampleRate()),nyquist=std::min(20000.,rate*.5);
-    for(int i=0;i<points;++i){const double hz=20.*std::pow(nyquist/20.,double(i)/double(points-1));const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);for(size_t stream=0;stream<2;++stream){const float db=std::clamp(spectrumDbForDisplay(panel.moduleHistory.spectra[stream],hz*fftSize/rate),-72.f,0.f);const juce::Point<float> point{x,graph.getBottom()-graph.getHeight()*(db+72.f)/72.f};if(i==0)traces[stream].startNewSubPath(point);else traces[stream].lineTo(point);}}
-    g.setColour(juce::Colour(0xff73d6ac).withAlpha(.08f));auto fill=traces[1];fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();g.fillPath(fill);
-    for(int i=0;i<points;++i){const double hz=20.*std::pow(nyquist/20.,double(i)/double(points-1));const float x=graph.getX()+graph.getWidth()*float(i)/float(points-1);const float inDb=spectrumDbForDisplay(panel.moduleHistory.spectra[0],hz*fftSize/rate),outDb=spectrumDbForDisplay(panel.moduleHistory.spectra[1],hz*fftSize/rate);const float delta=std::clamp(outDb-inDb,-18.f,18.f);const float y=graph.getCentreY()-graph.getHeight()*(delta/36.f);if(i==0)deltaTrace.startNewSubPath(x,y);else deltaTrace.lineTo(x,y);}
+    std::array<juce::Path,2> traces;
+    juce::Path deltaTrace,responseTrace;
+    constexpr int points=320;
+    const double rate=panel.moduleHistory.sampleRate();
+    for(int i=0;i<points;++i){
+     const double fraction=double(i)/double(points-1);
+     const double bin=20.*std::pow(hi/20.,fraction)*fftSize/rate;
+     const float x=graph.getX()+graph.getWidth()*float(fraction);
+     const float inDb=stabilizerDisplayDb(panel.moduleHistory.spectra[0],bin);
+     const float outDb=stabilizerDisplayDb(panel.moduleHistory.spectra[1],bin);
+     const auto append=[&](juce::Path& path,float y){
+      if(i==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
+     };
+     const auto spectrumY=[&](float db){
+      return graph.getBottom()-graph.getHeight()*(std::clamp(db,-72.f,0.f)+72.f)/72.f;
+     };
+     append(traces[0],spectrumY(inDb));
+     append(traces[1],spectrumY(outDb));
+     append(deltaTrace,spectrumY(stabilizerDisplayDb(panel.moduleHistory.spectra[2],bin)));
+     if(panel.haveResponse){
+      const auto z=std::polar(1.,-2.*std::numbers::pi*bin/fftSize);
+      const auto z2=z*z;
+      std::complex<double> transfer{1.};
+      for(size_t band=0;band<MLP_STABILIZER_BAND_COUNT;++band){
+       const auto* c=panel.response.data()+5*band;
+       transfer*=(double(c[0])+double(c[1])*z+double(c[2])*z2)/
+                 (1.+double(c[3])*z+double(c[4])*z2);
+      }
+      const double dry=panel.response.back();
+      const float db=float(20.*std::log10(std::max(1.e-9,std::abs(dry+(1.-dry)*transfer))));
+      append(responseTrace,graph.getCentreY()-graph.getHeight()*std::clamp(db,-18.f,18.f)/36.f);
+     }
+    }
+    g.setColour(juce::Colour(0xff91a2ad));
+    g.setFont(juce::FontOptions(8.f));
+    for(int db:{18,0,-18}){
+     const float y=graph.getCentreY()-graph.getHeight()*float(db)/36.f;
+     g.drawText(db>0?juce::String("+18"):juce::String(db),int(graph.getRight()+4),int(y)-5,26,10,juce::Justification::left);
+    }
+    juce::Graphics::ScopedSaveState clip(g);
+    g.reduceClipRegion(graph.getSmallestIntegerContainer().expanded(0,1));
+    g.setColour(juce::Colour(0xff73d6ac).withAlpha(.08f));
+    auto fill=makeContinuousTrace(traces[1]);
+    fill.lineTo(graph.getBottomRight());fill.lineTo(graph.getBottomLeft());fill.closeSubPath();
+    g.fillPath(fill);
     g.setColour(juce::Colour(0xffe3ad60));strokeContinuousTrace(g,traces[0],1.5f);g.setColour(juce::Colour(0xff73d6ac));strokeContinuousTrace(g,traces[1],1.7f);g.setColour(juce::Colour(0xffd7a7f5));strokeContinuousTrace(g,deltaTrace,1.15f);
-    g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffe3ad60));g.drawText("IN",int(graph.getX()+5),int(graph.getY()+2),22,12,juce::Justification::left);g.setColour(juce::Colour(0xff73d6ac));g.drawText("OUT",int(graph.getX()+27),int(graph.getY()+2),30,12,juce::Justification::left);g.setColour(juce::Colour(0xffd7a7f5));g.drawText("DELTA",int(graph.getX()+62),int(graph.getY()+2),42,12,juce::Justification::left);
+    if(panel.haveResponse){
+     g.setColour(juce::Colour(0xff58bde8));
+     strokeContinuousTrace(g,responseTrace,2.1f);
+    }
    }
   private:Panel& panel;
   };
-  bool stabilizer=false,haveSpectrum=false;AnalysisHistory moduleHistory;juce::Label title;StudioButton button{"REMOVE"};SpectrumView visualizer{*this};juce::Component controlStrip;juce::Viewport viewport;std::vector<std::unique_ptr<RotaryParameterControl>> knobs;
+  bool stabilizer=false,haveSpectrum=false,haveResponse=false,focused=false;
+  std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
+  AnalysisHistory moduleHistory;juce::Label title;StudioButton button{"REMOVE"},focusButton{"MODULE FOCUS"};
+  SpectrumView visualizer{*this};juce::Component controlStrip;juce::Viewport viewport;std::vector<std::unique_ptr<RotaryParameterControl>> knobs;
  };
 public:
  explicit PluginRackEditor(PluginProcessor& processor):AudioProcessorEditor(processor),p(processor),assets(p.dataRoot().getChildFile("assets")),order(p.editorOrder()),cap(assets.loadKnobCap()),pointer(assets.loadKnobPointer()),
@@ -1004,7 +1101,16 @@ private:
   }
   else if(info->stabilizer){
    scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
-   auto panel=std::make_unique<Panel>(*info,cap,pointer,std::move(remove));
+   auto panel=std::make_unique<Panel>(*info,cap,pointer,std::move(remove),[safe](bool focus){
+    if(safe==nullptr)return;
+    if(focus&&!safe->scope.getToggleState()){
+     safe->scope.setToggleState(true,juce::dontSendNotification);
+     safe->scope.setButtonText("MODULE");
+     safe->scope.setIndicator(juce::Colour(0xffe3ad60));
+     safe->sourceChanged();
+    }
+    safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);
+   });
    stabilizerPanel=panel.get();rack.setModuleEditor(std::move(panel));
   }
   else rack.setModuleEditor(std::make_unique<Panel>(*info,cap,pointer,std::move(remove)));
@@ -1014,7 +1120,11 @@ private:
  void timerCallback()override{
   if(seenEpoch!=p.editorEpoch()){seenEpoch=p.editorEpoch();select(0);refresh();}
   ModuleRackMeters m;for(int i=0;i<7&&p.readMeters(m);++i)rack.setGlobalLevels(m.input,m.output);
-  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);if(accepted&&stabilizerPanel)stabilizerPanel->acceptAnalysis(frame);}
+  if(stabilizerPanel){
+   std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
+   if(p.stabilizerResponse(selected,response))stabilizerPanel->setResponse(response);
+  }
+  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);if(accepted&&stabilizerPanel&&frame.sourceId==selected)stabilizerPanel->acceptAnalysis(frame);}
   if(!got)return;
   rack.setSpectrum(spectralDisplay.traces(history,1./30.),float(std::min(20000.,history.sampleRate()*.5)));
   auto images=renderSpectralCurtain(history);

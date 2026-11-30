@@ -2,6 +2,7 @@
 #include "masterlabpro_stabilizer.h"
 #include <array>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -97,6 +98,18 @@ int main(int argc,char** argv){
  const auto stabilized=runTone(2500.,.35,1000,800);
  std::cout<<"2500 Hz RMS input/output: "<<stabilized[0]<<" / "<<stabilized[1]<<'\n';
  if(!(stabilized[1]<stabilized[0]*.99))return 8;
+ const auto readResponse=h.library.stabilizerResponse();
+ std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
+ if(!readResponse||readResponse(h.instance,response.data(),MLP_STABILIZER_RESPONSE_SIZE)!=MLP_OK)return 20;
+ const auto z=std::polar(1.,-2.*std::numbers::pi*2500./48000.);
+ const auto z2=z*z;
+ std::complex<double> transfer{1.};
+ for(std::size_t band=0;band<MLP_STABILIZER_BAND_COUNT;++band){
+  const auto* c=response.data()+5*band;
+  transfer*=(double(c[0])+double(c[1])*z+double(c[2])*z2)/
+            (1.+double(c[3])*z+double(c[4])*z2);
+ }
+ if(std::abs(std::abs(transfer)-stabilized[1]/stabilized[0])>.02)return 21;
  if(api.set_parameter(h.instance,2,12.)!=MLP_OK)return 9;
  api.reset(h.instance);
  const auto insensitive=runTone(2500.,.35,1000,800);
@@ -105,6 +118,7 @@ int main(int argc,char** argv){
  // The click-free bypass uses a 20 ms ramp; measure after it has settled.
  const auto bypassed=runTone(2500.,.35,128,100);
  if(std::abs(bypassed[0]-bypassed[1])>1e-5)return 12;
+ if(readResponse(h.instance,response.data(),MLP_STABILIZER_RESPONSE_SIZE)!=MLP_OK||response.back()<.999f)return 22;
  std::array<uint8_t,4+4*MLP_STABILIZER_PARAMETER_COUNT> state{};uint32_t written=0;
  if(api.save_state(h.instance,state.data(),uint32_t(state.size()),&written)!=MLP_OK||written!=state.size())return 13;
  if(api.set_parameter(h.instance,1,0.)!=MLP_OK||api.load_state(h.instance,state.data(),written)!=MLP_OK)return 14;
