@@ -189,8 +189,8 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
   for(uint32_t channel=0;channel<2;++channel)for(uint32_t band=0;band<bandCount;++band)
     bands[channel][band]=input[channel]-p->detectors[channel][band].tick(input[channel]);
   for(uint32_t band=0;band<bandCount;++band){
-   const float power=(bands[0][band]*bands[0][band]+bands[1][band]*bands[1][band])*.5f;
-   p->energy[band]=std::lerp(p->energy[band],power,detectorAlpha);
+   const float bandPower=(bands[0][band]*bands[0][band]+bands[1][band]*bands[1][band])*.5f;
+   p->energy[band]=std::lerp(p->energy[band],bandPower,detectorAlpha);
   }
   if(++p->framesSinceUpdate>=64){
    responseUpdated=true;

@@ -15,7 +15,8 @@ class RackTiles final:public juce::Component,public juce::DragAndDropContainer {
   const bool chosen=id&&owner.selected==id;
   const auto accent=target?juce::Colour(0xff71ee78):chosen?juce::Colour(0xff35ddff):juce::Colour(0xff52616c);
   if(owner.vertical){
-   r=r.reduced(0.f,std::min(5.f,r.getHeight()*.08f));
+   // The approved rail has low-profile plates within taller drag targets.
+   r=r.withSizeKeepingCentre(r.getWidth(),r.getHeight()*.86f);
    owner.paintSkin(g,r);
    if(!id){g.setColour(juce::Colour(0xff10161a).withAlpha(0.48f));g.fillRoundedRectangle(r.reduced(2),4);}
    if(chosen||target||hover){

@@ -44,6 +44,7 @@ public:
  void useSignalRail(){
   signalRail=true;tiles.setVertical(true);
   input.setAccent(juce::Colour(0xff36dadd));output.setAccent(juce::Colour(0xff36dadd));
+  input.useSharedScale();output.useSharedScale();
   resized();repaint();
  }
  void bindSlotPower(std::function<bool(RackOrder::Id)> state,std::function<void(RackOrder::Id)> toggle){
@@ -77,7 +78,8 @@ public:
   };
   spectrum.setVisible(!signalRail||!moduleOwnsAnalyzer);
   spectrum.setBounds(interior(1));heatmap.setBounds(interior(2));
-  input.setBounds(interior(3));output.setBounds(interior(4));
+  if(signalRail){input.setBounds(scaled(signalRailMeterWells[0]));output.setBounds(scaled(signalRailMeterWells[1]));}
+  else{input.setBounds(interior(3));output.setBounds(interior(4));}
   auto slots=box(5).reduced(signalRail?10:22,8);slots.removeFromTop(27);
   if(signalRail)slots.removeFromBottom(slots.getHeight()*6/100);
   tiles.setBounds(slots);bands.setBounds({});
@@ -90,7 +92,10 @@ public:
  void paint(juce::Graphics& g)override{
   g.fillAll(juce::Colour(0xff171b21));
   if(moduleFocus){auto r=getLocalBounds().reduced(4).toFloat();g.setColour(juce::Colour(0xff6a7b85));g.drawRoundedRectangle(r,8,2);return;}
-  for(int i=0;i<8;++i){auto r=box(i);if(panelSkin.isValid()&&panelSkin.getWidth()==406&&panelSkin.getHeight()==178){
+  for(int i=0;i<8;++i){
+   if(signalRail&&(i==4||(i==7&&footer.isEmpty())))continue;
+   auto r=signalRail&&i==3?box(3).getUnion(box(4)):box(i);
+   if(panelSkin.isValid()&&panelSkin.getWidth()==406&&panelSkin.getHeight()==178){
     for(const auto& slice:nineSlice({0,0,406,178},{r.getX(),r.getY(),r.getWidth(),r.getHeight()},36,30,36,30))
      if(slice.source.w>0&&slice.source.h>0&&slice.target.w>0&&slice.target.h>0)
       g.drawImage(panelSkin,slice.target.x,slice.target.y,slice.target.w,slice.target.h,
@@ -117,17 +122,28 @@ public:
     g.drawFittedText(label,header.reduced(5,2),juce::Justification::centredLeft,1,.68f);
    }
   }
+  if(signalRail){
+   const auto bounds=scaled(signalRailMeterScale);
+   const auto bar=StereoLevelMeter::sharedBarArea(bounds.toFloat());
+   g.setColour(juce::Colour(0xffc4ced4));
+   g.setFont(juce::FontOptions(getWidth()<1000?8.f:10.f));
+   g.drawFittedText("dB",bounds.withHeight(17),juce::Justification::centred,1);
+   for(const int db:StereoLevelMeter::scaleTicks){
+    const int y=juce::roundToInt(bar.getY()-float(db)*bar.getHeight()/60.f);
+    g.drawFittedText(juce::String(db),bounds.withY(y-5).withHeight(10),juce::Justification::centred,1);
+   }
+  }
   g.setColour(juce::Colour(0xffaeb9c1));g.setFont(juce::FontOptions(10.f));
   g.drawFittedText(footer,box(7).reduced(40,5),juce::Justification::centredLeft,1,.72f);
   if(analysisMode.isNotEmpty())g.drawText(analysisMode,box(0).reduced(36,10),juce::Justification::centredRight,true);
   if(!module){auto r=box(6);r.removeFromTop(76*getHeight()/1000);g.drawText(selected?"MODULE EDITOR NOT CONNECTED":"SELECT A MODULE",r,juce::Justification::centred);}
  }
 private:
+ juce::Rectangle<int> scaled(Rect nominal)const{
+  const auto r=scale(nominal,getWidth(),getHeight());return {r.x,r.y,r.w,r.h};
+ }
  juce::Rectangle<int> box(int i)const{
-  if(signalRail){
-   const auto r=scale(signalRailLayout[static_cast<std::size_t>(i)],getWidth(),getHeight());
-   return {r.x,r.y,r.w,r.h};
-  }
+  if(signalRail)return scaled(signalRailLayout[static_cast<std::size_t>(i)]);
   auto raw=rackLayout[static_cast<std::size_t>(i)];
   if(i==1)raw={12,72,619,270};
   if(i==2)raw={641,72,619,270};

@@ -15,6 +15,10 @@ inline constexpr std::array<Rect,8> signalRailLayout{{
  {1358,100,117,838},{1479,100,118,838},{3,100,260,838},
  {1018,100,334,838},{3,948,1594,47}
 }};
+inline constexpr Rect signalRailMeterScale{1461,142,32,767};
+inline constexpr std::array<Rect,2> signalRailMeterWells{{
+ {1369,142,92,767},{1493,142,92,767}
+}};
 inline constexpr Rect scale(Rect r,int w,int h) noexcept {
  const auto x=r.x*w/1600,y=r.y*h/1000;
  return {x,y,(r.x+r.w)*w/1600-x,(r.y+r.h)*h/1000-y};

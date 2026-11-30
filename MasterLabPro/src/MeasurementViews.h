@@ -8,19 +8,25 @@ namespace ml {
 class StereoLevelMeter final:public juce::Component {
  StereoLevels levels;
  juce::Colour accent{0xff40e473};
+ bool sharedScale=false;
 public:void setLevels(StereoLevels l){levels=l;repaint();}
  void setAccent(juce::Colour colour){accent=colour;repaint();}
+ void useSharedScale(){sharedScale=true;repaint();}
+ static constexpr std::array<int,13> scaleTicks{0,-3,-6,-9,-12,-15,-18,-21,-24,-30,-36,-48,-60};
+ static juce::Rectangle<float> sharedBarArea(juce::Rectangle<float> bounds){
+  return bounds.reduced(8.f,0.f).withTrimmedTop(23.f).withTrimmedBottom(22.f);
+ }
  void paint(juce::Graphics& g)override{
   const auto bounds=getLocalBounds().toFloat();
   g.fillAll(juce::Colour(0xff10161b));
   auto well=bounds.reduced(3,2);g.setColour(juce::Colour(0xff070b0e));g.fillRoundedRectangle(well,5);
   g.setColour(juce::Colour(0xff46545e));g.drawRoundedRectangle(well,5,1);
   auto area=well.reduced(6,5);auto top=area.removeFromTop(15),bottom=area.removeFromBottom(14);
-  auto scale=area.removeFromLeft(std::min(24.f,area.getWidth()*.3f));
-  area=area.reduced(1,2);
+  auto scale=area.removeFromLeft(sharedScale?0.f:std::min(24.f,area.getWidth()*.3f));
+  area=sharedScale?sharedBarArea(bounds):area.reduced(1,2);
   if(area.getHeight()<=0||area.getWidth()<4)return;
   g.setFont(juce::FontOptions(9.f));g.setColour(juce::Colour(0xffa8bac6));
-  for(int db:{0,-3,-6,-12,-18,-24,-36,-48,-60}){
+  if(!sharedScale)for(int db:{0,-3,-6,-12,-18,-24,-36,-48,-60}){
    const float y=area.getY()-float(db)*area.getHeight()/60;
    g.drawFittedText(juce::String(db),juce::Rectangle<int>(int(scale.getX()),int(y)-5,int(scale.getWidth())-1,10),juce::Justification::centredRight,1,.7f);
   }
@@ -30,7 +36,8 @@ public:void setLevels(StereoLevels l){levels=l;repaint();}
    g.setColour(juce::Colour(0xff020405));g.fillRoundedRectangle(bar.expanded(1),2);
    for(int i=0;i<60;++i){
     const float db=-60.f+i,step=bar.getHeight()/60;
-    const auto colour=db>=-3?juce::Colour(0xffed3832):db>=-12?juce::Colour(0xffedbd36):accent;
+    const auto colour=sharedScale?accent.interpolatedWith(juce::Colour(0xff097a83),float(-db)/80.f):
+      db>=-3?juce::Colour(0xffed3832):db>=-12?juce::Colour(0xffedbd36):accent;
     const bool lit=levels.peak[c]>=db;
     g.setColour(lit?colour:colour.withMultipliedBrightness(.12f));
     g.fillRect(bar.getX(),bar.getBottom()-(i+1)*step,bar.getWidth(),std::max(0.f,step*.73f));
