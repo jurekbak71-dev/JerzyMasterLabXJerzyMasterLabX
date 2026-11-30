@@ -14,7 +14,9 @@ constexpr uint32_t parameterCount=MLP_STABILIZER_PARAMETER_COUNT;
 constexpr uint32_t bandCount=MLP_STABILIZER_BAND_COUNT;
 constexpr std::array<double,parameterCount> minimum{0.,0.,50.,0.,0.,0.,0.,0.,0.,0.};
 constexpr std::array<double,parameterCount> maximum{100.,12.,2000.,100.,12.,1.,100.,100.,100.,1.};
-constexpr std::array<double,parameterCount> defaults{0.,3.,400.,55.,6.,0.,100.,100.,100.,0.};
+// Match the legacy MasterLabX starting point: the module has audible authority
+// when inserted, while the host can still set Amount to zero for a true neutral.
+constexpr std::array<double,parameterCount> defaults{25.,0.,400.,55.,6.,0.,100.,100.,100.,0.};
 constexpr std::array<const char*,parameterCount> names{
  "Amount","Sensitivity","Speed","Band Smoothing","Max Correction","Mode","Low","Mid","High","Bypass"
 };
@@ -104,15 +106,18 @@ void updateCorrection(MlpInstance& p) noexcept{
  for(uint32_t i=0;i<p.activeBands;++i){sum+=p.energy[i];peak=std::max(peak,p.energy[i]);}
  const double mean=sum/double(p.activeBands);
  if(mean<1e-18||peak<1e-18){p.targetDb={};return;}
- const float amount=p.values[0]*.01f,sensitivity=p.values[1],maximumReduction=p.values[4];
+ const float amount=p.values[0]*.01f,sensitivity=p.values[1],maximumCorrection=p.values[4];
  const float smoothing=p.values[3]*.01f;
  std::array<float,bandCount> raw{};
  for(uint32_t i=0;i<p.activeBands;++i){
   if(p.energy[i]<peak*1e-5f)continue;
-  const float difference=float(10.*std::log10(std::max(1e-18,double(p.energy[i])/mean)));
-  float correction=-std::min(maximumReduction,std::max(0.f,difference-sensitivity));
-  if(p.values[5]>.5f&&difference<-sensitivity)
-   correction=std::min(std::min(3.f,maximumReduction),-difference-sensitivity);
+   // Stabilize around the measured mean, as in the legacy MasterLabX
+   // octave-band equalizer. Shape can correct both directions. Cut only
+   // attenuates bands above the mean. Sensitivity is a dB dead-zone.
+   const float difference=float(5.*std::log10(std::max(1e-18,double(mean)/p.energy[i])));
+   const float magnitude=std::max(0.f,std::abs(difference)-sensitivity);
+   float correction=std::copysign(std::min(maximumCorrection,magnitude),difference);
+   if(p.values[5]>.5f)correction=std::min(0.f,correction);
   const float region=i<4?p.values[6]*.01f:(i<8?p.values[7]*.01f:p.values[8]*.01f);
   raw[i]=correction*amount*region;
  }

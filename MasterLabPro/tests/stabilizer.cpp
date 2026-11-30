@@ -31,6 +31,10 @@ int main(int argc,char** argv){
  if(!descriptor||descriptor->type_id_hi!=MLP_STABILIZER_TYPE_HI||descriptor->type_id_lo!=MLP_STABILIZER_TYPE_LO||
     descriptor->parameter_count!=MLP_STABILIZER_PARAMETER_COUNT||descriptor->minimum_channels!=2||descriptor->maximum_channels!=2)return 3;
  if(api.prepare(h.instance,48000,128,2)!=MLP_OK||api.get_latency_samples(h.instance)!=0)return 4;
+ double defaultAmount=0.;
+ if(api.get_parameter(h.instance,1,&defaultAmount)!=MLP_OK||std::abs(defaultAmount-25.)>1e-6)return 4;
+ if(api.set_parameter(h.instance,1,0.)!=MLP_OK)return 4;
+ api.reset(h.instance);
  std::array<float,128> left{},right{};float* channels[]{left.data(),right.data()};
  MlpProcessContext block{sizeof(block),128,2,0,channels};
  auto runTone=[&](double hz,double amplitude,int blocks,int firstMeasureBlock=0){
@@ -51,6 +55,12 @@ int main(int argc,char** argv){
  };
  const auto neutral=runTone(997.,.4,32,8);
  if(std::abs(neutral[0]-neutral[1])>1e-6)return 5;
+ if(api.set_parameter(h.instance,1,25.)!=MLP_OK)return 5;
+ api.reset(h.instance);
+ const auto defaultCorrection=runTone(2500.,.35,1000,800);
+ if(!(defaultCorrection[1]<defaultCorrection[0]*.995))return 5;
+ if(api.set_parameter(h.instance,1,0.)!=MLP_OK)return 5;
+ api.reset(h.instance);
  const std::array<std::pair<uint32_t,double>,9> tame{{{1,100.},{2,0.},{3,180.},{4,40.},{5,6.},{6,0.},{7,100.},{8,100.},{9,100.}}};
  for(const auto& [id,value]:tame)if(api.set_parameter(h.instance,id,value)!=MLP_OK)return 6;
  api.reset(h.instance);
