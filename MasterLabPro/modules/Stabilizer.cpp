@@ -46,17 +46,16 @@ float clean(float value) noexcept{return std::isfinite(value)?std::clamp(value,-
 
 struct Biquad {
  float b0=1.f,b1=0.f,b2=0.f,a1=0.f,a2=0.f,x1=0.f,x2=0.f,y1=0.f,y2=0.f;
- void clear() noexcept{x1=x2=y1=y2=0.f;}
  float tick(float x) noexcept{const float y=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=clean(y);return y1;}
  void notch(double rate,double frequency,double q) noexcept{
   const double w=2.*std::numbers::pi*std::clamp(frequency,10.,rate*.45)/rate,s=std::sin(w),c=std::cos(w),alpha=s/(2.*q);
-  const double a0=1.+alpha;b0=1.;b1=-2.*c;b2=1.;a1=-2.*c;a2=1.-alpha;
-  normalize(a0,b0,b1,b2,a1,a2);clear();
+  normalize(1.+alpha,1.,-2.*c,1.,-2.*c,1.-alpha);
  }
  void bell(double rate,double frequency,double gain,double q) noexcept{
   const double w=2.*std::numbers::pi*std::clamp(frequency,10.,rate*.45)/rate,s=std::sin(w),c=std::cos(w),alpha=s/(2.*q),a=std::pow(10.,gain/40.);
   const double a0=1.+alpha/a;const double nb0=1.+alpha*a,nb1=-2.*c,nb2=1.-alpha*a,na1=-2.*c,na2=1.-alpha/a;
-  normalize(a0,nb0,nb1,nb2,na1,na2);clear();
+  // Keep the filter history across coefficient updates during playback.
+  normalize(a0,nb0,nb1,nb2,na1,na2);
  }
  private:
  void normalize(double a0,double nb0,double nb1,double nb2,double na1,double na2) noexcept{b0=float(nb0/a0);b1=float(nb1/a0);b2=float(nb2/a0);a1=float(na1/a0);a2=float(na2/a0);}
