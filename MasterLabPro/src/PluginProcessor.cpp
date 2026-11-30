@@ -15,6 +15,7 @@
 #include "../sdk/masterlabpro_spectral_eq.h"
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include "../sdk/masterlabpro_dynamic_eq.h"
+#include "../sdk/masterlabpro_stabilizer.h"
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include <bit>
 #include <array>
@@ -76,7 +77,7 @@ public:
  const juce::File& dataRoot()const noexcept{return dataDirectory;}
  RackOrder editorOrder(){const std::lock_guard<std::mutex> lock(controlMutex);return order;}
  struct EditorParameterInfo{juce::AudioParameterFloat* parameter;float neutral;juce::String name,unit;double minimum,maximum,step;uint32_t flags;};
- struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false;};
+ struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false,stabilizer=false;};
  std::optional<EditorModuleInfo> editorModule(uint64_t id){
   if(!id)return std::nullopt;
   const std::lock_guard<std::mutex> lock(controlMutex);const auto* d=host->descriptor(id);const auto lane=host->automationLane(id);
@@ -86,6 +87,7 @@ public:
   result.stereo=d->type_id_hi==stereoTypeHi&&d->type_id_lo==stereoTypeLo&&d->parameter_count>=14;
   result.spectralEq=d->type_id_hi==MLP_SPECTRAL_EQ_TYPE_HI&&d->type_id_lo==MLP_SPECTRAL_EQ_TYPE_LO&&d->parameter_count==MLP_SPECTRAL_EQ_PARAMETER_COUNT;
   result.dynamicEq=d->type_id_hi==MLP_DYNAMIC_EQ_TYPE_HI&&d->type_id_lo==MLP_DYNAMIC_EQ_TYPE_LO&&d->parameter_count==MLP_DYNAMIC_EQ_PARAMETER_COUNT;
+  result.stabilizer=d->type_id_hi==MLP_STABILIZER_TYPE_HI&&d->type_id_lo==MLP_STABILIZER_TYPE_LO&&d->parameter_count==MLP_STABILIZER_PARAMETER_COUNT;
   for(uint32_t i=0;i<d->parameter_count;++i){const auto& v=d->parameters[i];result.parameters.push_back({params[ParameterRegistry::hostIndex(lane,i)],float(normalize(v,v.neutral_value)),juce::String::fromUTF8(v.name),juce::String::fromUTF8(v.unit?v.unit:""),v.minimum,v.maximum,v.step,v.flags});}
   return result;
  }
@@ -975,6 +977,10 @@ private:
    auto panel=std::make_unique<DynamicEqPanel>(p,id,std::move(*info),cap,pointer,std::move(remove),
     [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);});
    dynamicEqPanel=panel.get();rack.setModuleEditor(std::move(panel),true);dynamicEqPanel->setFocused(true);
+  }
+  else if(info->stabilizer){
+   scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
+   rack.setModuleEditor(std::make_unique<Panel>(*info,cap,pointer,std::move(remove)));
   }
   else rack.setModuleEditor(std::make_unique<Panel>(*info,cap,pointer,std::move(remove)));
   sourceChanged();

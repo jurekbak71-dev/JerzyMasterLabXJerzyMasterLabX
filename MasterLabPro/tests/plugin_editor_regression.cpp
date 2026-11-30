@@ -7,6 +7,7 @@
 #include "StereoArchitectSettings.h"
 #include "masterlabpro_spectral_eq.h"
 #include "masterlabpro_dynamic_eq.h"
+#include "masterlabpro_stabilizer.h"
 #include <memory>
 #include <vector>
 #include <iostream>
@@ -392,4 +393,29 @@ int main(int argc,char** argv){
  if(!saveSnapshot(*editor,"dynamic-eq-module-focus.png"))return 104;
  editor.reset();dynamic->releaseResources();
  std::cout<<"PASS Dynamic EQ eight-band response GUI, selected-band controls, automation, audio reduction and render\n";
+ std::cout<<"Creating Stabilizer fixture processor\n";
+ auto stabilizer=create();stabilizer->prepareToPlay(48000,256);
+ state.modules[0].typeHi=MLP_STABILIZER_TYPE_HI;state.modules[0].typeLo=MLP_STABILIZER_TYPE_LO;
+ state.modules[0].parameters={{1,0.},{6,0.},{10,0.}};
+ if(!ml::RackStateCodec::encode(state,bytes))return 108;
+ stabilizer->setStateInformation(bytes.data(),int(bytes.size()));editor.reset(stabilizer->createEditor());
+ tiles=find<ml::RackTiles>(*editor);if(!tiles)return 109;
+ tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ auto* stabilizerPanel=named(*editor,"MasterLabPro Module Panel");if(!stabilizerPanel)return 110;
+ const auto stabilizerParameters=stabilizer->getParameters();if(stabilizerParameters.size()<MLP_STABILIZER_PARAMETER_COUNT)return 111;
+ auto* amount=dynamic_cast<ml::RotaryParameterControl*>(named(*stabilizerPanel,"Amount"));if(!amount)return 112;
+ if(!amount->valueText().contains("%"))return 113;
+ const auto amountHost=stabilizerParameters.getUnchecked(0);amountHost->setValueNotifyingHost(.8f);juce::Timer::callPendingTimersSynchronously();
+ if(!amount->valueText().contains("80")){std::cerr<<"Stabilizer Amount control did not follow host automation: "<<amount->valueText()<<'\n';return 114;}
+ const auto amountPoint=amount->getLocalBounds().toFloat().getCentre();
+ amount->mouseDown(mouse(*amount,juce::ModifierKeys::rightButtonModifier,amountPoint));
+ if(std::abs(amountHost->getValue())>.001f){std::cerr<<"Stabilizer Amount neutral reset did not update its host parameter\n";return 115;}
+ juce::AudioBuffer<float> stabilizerAudio(2,256);juce::MidiBuffer stabilizerMidi;
+ for(int block=0;block<64;++block){
+  for(int i=0;i<stabilizerAudio.getNumSamples();++i){const float sample=.2f*std::sin(float(2.*std::numbers::pi*2500.*double(block*stabilizerAudio.getNumSamples()+i)/48000.));stabilizerAudio.setSample(0,i,sample);stabilizerAudio.setSample(1,i,sample);}
+  stabilizer->processBlock(stabilizerAudio,stabilizerMidi);if(block%8==7)juce::Timer::callPendingTimersSynchronously();
+ }
+ if(!saveSnapshot(*editor,"stabilizer-module-focus.png"))return 116;
+ editor.reset();stabilizer->releaseResources();
+ std::cout<<"PASS Stabilizer editor, host automation, neutral reset and render\n";
 }
