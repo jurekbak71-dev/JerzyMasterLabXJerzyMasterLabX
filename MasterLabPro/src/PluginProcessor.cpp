@@ -1116,7 +1116,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     auto graph=area.reduced(36.f,25.f).withTrimmedTop(24.f);if(graph.getWidth()<20.f||graph.getHeight()<20.f)return;
     g.setFont(juce::FontOptions(10.f));
     g.setColour(juce::Colour(0xffd2e3e7));
-    g.drawFittedText("STABILIZER  •  ADAPTIVE CORRECTION",area.toNearestInt().reduced(12,4).removeFromTop(15),juce::Justification::centredLeft,1);
+    g.drawFittedText("STABILIZER  -  ADAPTIVE CORRECTION",area.toNearestInt().reduced(12,4).removeFromTop(15),juce::Justification::centredLeft,1);
     for(int db:{-72,-54,-36,-18,0}){const float y=graph.getBottom()-graph.getHeight()*float(db+72)/72.f;g.setColour(db==0?juce::Colour(0xff526772):juce::Colour(0xff263844));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());g.setFont(juce::FontOptions(8.f));g.setColour(juce::Colour(0xff91a2ad));g.drawText(juce::String(db),int(area.getX()+4),int(y)-5,25,10,juce::Justification::right);}
     constexpr std::array<float,8> ticks{20.f,50.f,100.f,500.f,1000.f,5000.f,10000.f,20000.f};const double hi=std::min(20000.,panel.moduleHistory.sampleRate()*.5),den=std::log(std::max(hi,21.)/20.);
     for(const float hz:ticks)if(hz<=hi){const float x=graph.getX()+graph.getWidth()*float(std::log(double(hz)/20.)/den);g.setColour(juce::Colour(0xff263844));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());g.setColour(juce::Colour(0xff91a2ad));g.setFont(juce::FontOptions(8.f));g.drawFittedText(hz>=1000.f?juce::String(hz/1000.f,hz>=10000.f?0:1)+"k":juce::String(int(hz)),juce::Rectangle<int>(int(x)-20,int(graph.getBottom()+2),40,11),juce::Justification::centred,1,.7f);}
@@ -1246,7 +1246,7 @@ private:
  }
  void presetMenu(){
   juce::PopupMenu options;
-  options.addItem(1,"Load preset file…");options.addItem(2,"Save preset file…");
+  options.addItem(1,"Load preset file...");options.addItem(2,"Save preset file...");
   juce::Component::SafePointer<PluginRackEditor> safe(this);
   options.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset),[safe](int choice){
    if(safe==nullptr||choice==0)return;
