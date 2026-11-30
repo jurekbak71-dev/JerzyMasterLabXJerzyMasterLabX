@@ -410,11 +410,16 @@ int main(int argc,char** argv){
  const auto amountPoint=amount->getLocalBounds().toFloat().getCentre();
  amount->mouseDown(mouse(*amount,juce::ModifierKeys::rightButtonModifier,amountPoint));
  if(std::abs(amountHost->getValue())>.001f){std::cerr<<"Stabilizer Amount neutral reset did not update its host parameter\n";return 115;}
+ amountHost->setValueNotifyingHost(1.f);
+ stabilizerParameters.getUnchecked(1)->setValueNotifyingHost(0.f);
+ stabilizerParameters.getUnchecked(4)->setValueNotifyingHost(.5f);
  juce::AudioBuffer<float> stabilizerAudio(2,256);juce::MidiBuffer stabilizerMidi;
  for(int block=0;block<64;++block){
   for(int i=0;i<stabilizerAudio.getNumSamples();++i){const float sample=.2f*std::sin(float(2.*std::numbers::pi*2500.*double(block*stabilizerAudio.getNumSamples()+i)/48000.));stabilizerAudio.setSample(0,i,sample);stabilizerAudio.setSample(1,i,sample);}
   stabilizer->processBlock(stabilizerAudio,stabilizerMidi);if(block%8==7)juce::Timer::callPendingTimersSynchronously();
  }
+ for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
+ auto* visualizer=named(*stabilizerPanel,"Stabilizer Visualizer");if(!visualizer||visualizer->getComponentID()!="stabilizer-visualizer-live"){std::cerr<<"Stabilizer visualizer did not receive the module's live input/output analysis\n";return 117;}
  if(!saveSnapshot(*editor,"stabilizer-module-focus.png"))return 116;
  editor.reset();stabilizer->releaseResources();
  std::cout<<"PASS Stabilizer editor, host automation, neutral reset and render\n";
