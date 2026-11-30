@@ -43,15 +43,31 @@ constexpr uint32_t stateBytes=4+4*parameterCount;
 static_assert(std::atomic<float>::is_always_lock_free&&sizeof(float)==4);
 
 float clean(float value) noexcept{return std::isfinite(value)?std::clamp(value,-64.f,64.f):0.f;}
-float amplitude(float db) noexcept{return std::exp(db*0.1151292546497023f);}
+
+struct Biquad {
+ float b0=1.f,b1=0.f,b2=0.f,a1=0.f,a2=0.f,x1=0.f,x2=0.f,y1=0.f,y2=0.f;
+ void clear() noexcept{x1=x2=y1=y2=0.f;}
+ float tick(float x) noexcept{const float y=b0*x+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=clean(y);return y1;}
+ void notch(double rate,double frequency,double q) noexcept{
+  const double w=2.*std::numbers::pi*std::clamp(frequency,10.,rate*.45)/rate,s=std::sin(w),c=std::cos(w),alpha=s/(2.*q);
+  const double a0=1.+alpha;b0=1.;b1=-2.*c;b2=1.;a1=-2.*c;a2=1.-alpha;
+  normalize(a0,b0,b1,b2,a1,a2);clear();
+ }
+ void bell(double rate,double frequency,double gain,double q) noexcept{
+  const double w=2.*std::numbers::pi*std::clamp(frequency,10.,rate*.45)/rate,s=std::sin(w),c=std::cos(w),alpha=s/(2.*q),a=std::pow(10.,gain/40.);
+  const double a0=1.+alpha/a;const double nb0=1.+alpha*a,nb1=-2.*c,nb2=1.-alpha*a,na1=-2.*c,na2=1.-alpha/a;
+  normalize(a0,nb0,nb1,nb2,na1,na2);clear();
+ }
+ private:
+ void normalize(double a0,double nb0,double nb1,double nb2,double na1,double na2) noexcept{b0=float(nb0/a0);b1=float(nb1/a0);b2=float(nb2/a0);a1=float(na1/a0);a2=float(na2/a0);}
+};
 }
 
 struct MlpInstance {
  std::array<std::atomic<float>,parameterCount> targets{};
  std::array<float,parameterCount> values{};
- std::array<std::array<float,bandCount-1>,2> lowpass{};
+ std::array<std::array<Biquad,bandCount>,2> detectors{},filters{};
  std::array<float,bandCount> energy{},gainDb{},targetDb{};
- std::array<float,bandCount-1> coefficients{};
  double rate=48000.;
  float parameterSmoothing=0.f,bypass=0.f;
  uint32_t maximumFrames=0,framesSinceUpdate=0,activeBands=bandCount;
@@ -67,19 +83,18 @@ MlpResult MLP_CALL create(MlpInstance** out){
 }
 void MLP_CALL destroy(MlpInstance* instance){delete instance;}
 void updateCoefficients(MlpInstance& p) noexcept{
- for(uint32_t i=0;i<bandCount-1;++i){
-  const double geometric=std::sqrt(bandCenters[i]*bandCenters[i+1]);
-  const double frequency=std::min(geometric,p.rate*.42);
-  const double g=std::tan(std::numbers::pi*frequency/p.rate);
-  p.coefficients[i]=float(std::clamp(g/(1.+g),0.,.999));
- }
  p.activeBands=0;
  while(p.activeBands<bandCount&&bandCenters[p.activeBands]<p.rate*.42)++p.activeBands;
  p.activeBands=std::max(1u,p.activeBands);
 }
 void MLP_CALL reset(MlpInstance* p){
  if(!p)return;
- p->lowpass={};p->energy={};p->gainDb={};p->targetDb={};p->bypass=0.f;p->framesSinceUpdate=0;
+ p->energy={};p->gainDb={};p->targetDb={};p->bypass=0.f;p->framesSinceUpdate=0;
+ p->detectors={};p->filters={};
+ for(uint32_t channel=0;channel<2;++channel)for(uint32_t band=0;band<bandCount;++band){
+  p->detectors[channel][band].notch(p->rate,bandCenters[band],1.4);
+  p->filters[channel][band].bell(p->rate,bandCenters[band],0.,1.4);
+ }
  for(uint32_t i=0;i<parameterCount;++i)p->values[i]=p->targets[i].load(std::memory_order_relaxed);
 }
 MlpResult MLP_CALL prepare(MlpInstance* p,double rate,uint32_t maximumFrames,uint32_t channels){
@@ -139,17 +154,8 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
   for(uint32_t i=0;i<parameterCount;++i)p->values[i]=smoother(p->values[i],targets[i],p->parameterSmoothing);
   const float input[2]{clean(ctx->audio[0][frame]),clean(ctx->audio[1][frame])};
   std::array<std::array<float,bandCount>,2> bands{};
-  for(uint32_t channel=0;channel<2;++channel){
-   float previous=0.f;
-   for(uint32_t i=0;i<bandCount-1;++i){
-    const float coefficient=p->coefficients[i];
-    auto& state=p->lowpass[channel][i];
-    const float value=state+coefficient*(input[channel]-state);
-    state=value;
-    bands[channel][i]=value-previous;previous=value;
-   }
-   bands[channel][bandCount-1]=input[channel]-previous;
-  }
+  for(uint32_t channel=0;channel<2;++channel)for(uint32_t band=0;band<bandCount;++band)
+    bands[channel][band]=input[channel]-p->detectors[channel][band].tick(input[channel]);
   for(uint32_t band=0;band<bandCount;++band){
    const float power=(bands[0][band]*bands[0][band]+bands[1][band]*bands[1][band])*.5f;
    p->energy[band]=std::lerp(p->energy[band],power,detectorAlpha);
@@ -168,11 +174,15 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* ctx){
     // in the normal Shape mode.
     p->gainDb[i]=std::clamp(p->gainDb[i],-maximumReduction,
       p->values[5]>.5f?0.f:maximumReduction);
+    for(uint32_t channel=0;channel<2;++channel)
+      p->filters[channel][i].bell(p->rate,bandCenters[i],p->gainDb[i],1.4);
    }
   }
   float wet[2]{};
-  for(uint32_t channel=0;channel<2;++channel)
-   for(uint32_t band=0;band<bandCount;++band)wet[channel]+=bands[channel][band]*amplitude(p->gainDb[band]);
+  for(uint32_t channel=0;channel<2;++channel){
+   wet[channel]=input[channel];
+   for(uint32_t band=0;band<bandCount;++band)wet[channel]=p->filters[channel][band].tick(wet[channel]);
+  }
   p->bypass=smoother(p->bypass,bypassTarget,p->parameterSmoothing);
   for(uint32_t channel=0;channel<2;++channel)
    ctx->audio[channel][frame]=clean(std::lerp(wet[channel],input[channel],p->bypass));
