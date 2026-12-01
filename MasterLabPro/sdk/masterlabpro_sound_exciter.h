@@ -1,0 +1,6 @@
+#pragma once
+#include "masterlabpro_module_abi.h"
+
+#define MLP_SOUND_EXCITER_TYPE_HI UINT64_C(0x4d4c504558434954)
+#define MLP_SOUND_EXCITER_TYPE_LO UINT64_C(0x85e47dfa13015a62)
+#define MLP_SOUND_EXCITER_PARAMETER_COUNT 12u

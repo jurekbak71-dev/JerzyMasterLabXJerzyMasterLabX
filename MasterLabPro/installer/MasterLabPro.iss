@@ -28,3 +28,4 @@ Source: "..\..\build-masterlabpro\Release\mlp_z_dynamic_eq.dll"; DestDir: "{comm
 Source: "..\..\build-masterlabpro\Release\mlp_z_stabilizer.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion
 Source: "..\..\build-masterlabpro\Release\mlp_z_bass_architect.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion
 Source: "..\..\build-masterlabpro\Release\mlp_z_transient_processor.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion
+Source: "..\..\build-masterlabpro\Release\mlp_z_sound_exciter.dll"; DestDir: "{commonappdata}\Jerzy\MasterLabPro\modules"; Flags: ignoreversion

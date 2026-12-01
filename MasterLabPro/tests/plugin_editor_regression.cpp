@@ -11,6 +11,7 @@
 #include "masterlabpro_stabilizer.h"
 #include "masterlabpro_bass_architect.h"
 #include "masterlabpro_transient_processor.h"
+#include "masterlabpro_sound_exciter.h"
 #include <memory>
 #include <vector>
 #include <iostream>
@@ -578,4 +579,59 @@ int main(int argc,char** argv){
  editor.reset();transient->releaseResources();
  std::cout<<"PASS Transient Processor envelope and Mid Attack control: "
           <<10.*std::log10(wetAttackPower/dryAttackPower)<<" dB onset RMS\n";
+
+ auto exciter=create();exciter->prepareToPlay(48000,256);
+ state.modules[0].typeHi=MLP_SOUND_EXCITER_TYPE_HI;
+ state.modules[0].typeLo=MLP_SOUND_EXCITER_TYPE_LO;
+ state.modules[0].parameters={{5,18.},{6,19000.},{7,36.},{11,0.}};
+ if(!ml::RackStateCodec::encode(state,bytes))return 157;
+ exciter->setStateInformation(bytes.data(),int(bytes.size()));
+ editor.reset(exciter->createEditor());tiles=find<ml::RackTiles>(*editor);
+ if(!tiles)return 158;
+ tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ auto* exciterPanel=named(*editor,"Sound Exciter Panel");
+ if(!exciterPanel)return 159;
+ auto* mid=dynamic_cast<juce::Slider*>(named(*exciterPanel,"Mid"));
+ auto* voice=dynamic_cast<juce::ComboBox*>(named(*exciterPanel,"Character"));
+ auto* autoGain=dynamic_cast<juce::Button*>(named(*exciterPanel,"Auto Gain"));
+ if(!mid||!voice||!autoGain||mid->getValue()!=0.||voice->getNumItems()!=5||autoGain->getToggleState())return 160;
+ voice->setSelectedId(3,juce::sendNotificationSync);
+ if(std::abs(exciter->getParameters().getUnchecked(9)->getValue()-.5f)>.001f)return 161;
+ voice->setSelectedId(1,juce::sendNotificationSync);
+ juce::AudioBuffer<float> exciterAudio(2,256);juce::MidiBuffer exciterMidi;
+ std::array<double,2> cosine{},sine{};
+ for(int block=0;block<192;++block){
+  if(block==84)mid->setValue(1.,juce::sendNotificationSync);
+  for(int i=0;i<256;++i){
+   const auto at=block*256+i;
+   const float value=.25f*float(std::sin(2.*std::numbers::pi*1000.*at/48000.));
+   exciterAudio.setSample(0,i,value);exciterAudio.setSample(1,i,value);
+  }
+  exciter->processBlock(exciterAudio,exciterMidi);
+  if(block%8==7){juce::Thread::sleep(5);juce::Timer::callPendingTimersSynchronously();}
+  if((block>=60&&block<84)||block>=168){
+   const std::size_t stage=block<84?0u:1u;
+   for(int i=0;i<256;++i){
+    const double phase=2.*std::numbers::pi*2000.*(block*256+i)/48000.;
+    const auto value=double(exciterAudio.getSample(0,i));
+    cosine[stage]+=value*std::cos(phase);sine[stage]+=value*std::sin(phase);
+   }
+  }
+ }
+ const auto h2Before=std::hypot(cosine[0],sine[0])*2./(24*256);
+ const auto h2After=std::hypot(cosine[1],sine[1])*2./(24*256);
+ if(!(h2Before<.0005&&h2After>.002&&exciter->getLatencySamples()==32)){
+  std::cerr<<"Sound Exciter rack H2 "<<h2Before<<" -> "<<h2After<<", latency "<<exciter->getLatencySamples()<<'\n';return 162;
+ }
+ for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
+ auto* exciterVisual=named(*exciterPanel,"Sound Exciter Visualizer");
+ if(!exciterVisual||exciterVisual->getComponentID()!="exciter-visualizer-live")return 163;
+ editor->setSize(1586,992);
+ if(!saveSnapshot(*editor,"sound-exciter-rack.png"))return 164;
+ editor->setSize(800,500);
+ if(!exciterPanel->getLocalBounds().contains(mid->getBounds())||mid->getHeight()<8||
+    !saveSnapshot(*editor,"sound-exciter-compact.png"))return 165;
+ editor.reset();exciter->releaseResources();
+ std::cout<<"PASS Sound Exciter rack, Character attachment and PDC, H2 amplitude "
+          <<h2Before<<" -> "<<h2After<<'\n';
 }

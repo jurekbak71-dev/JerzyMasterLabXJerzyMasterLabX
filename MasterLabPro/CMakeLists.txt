@@ -65,6 +65,9 @@ add_library(mlp_z_dynamic_eq MODULE modules/DynamicEq.cpp)
 add_library(mlp_z_stabilizer MODULE modules/Stabilizer.cpp)
 add_library(mlp_z_bass_architect MODULE modules/BassArchitect.cpp)
 add_library(mlp_z_transient_processor MODULE modules/TransientProcessor.cpp)
+add_library(mlp_z_sound_exciter MODULE modules/SoundExciter.cpp)
+target_include_directories(mlp_z_sound_exciter PRIVATE sdk)
+target_compile_definitions(mlp_z_sound_exciter PRIVATE MLP_MODULE_BUILD=1)
 target_include_directories(mlp_z_transient_processor PRIVATE sdk)
 target_compile_definitions(mlp_z_transient_processor PRIVATE MLP_MODULE_BUILD=1)
 target_include_directories(mlp_z_bass_architect PRIVATE sdk)
@@ -125,6 +128,12 @@ target_include_directories(masterlabpro_transient_processor_test PRIVATE src sdk
 target_link_libraries(masterlabpro_transient_processor_test PRIVATE ${CMAKE_DL_LIBS})
 add_dependencies(masterlabpro_transient_processor_test mlp_z_transient_processor)
 add_test(NAME transient_processor COMMAND masterlabpro_transient_processor_test "$<TARGET_FILE:mlp_z_transient_processor>")
+
+add_executable(masterlabpro_sound_exciter_test tests/sound_exciter.cpp src/ModuleLoader.cpp)
+target_include_directories(masterlabpro_sound_exciter_test PRIVATE src sdk)
+target_link_libraries(masterlabpro_sound_exciter_test PRIVATE ${CMAKE_DL_LIBS})
+add_dependencies(masterlabpro_sound_exciter_test mlp_z_sound_exciter)
+add_test(NAME sound_exciter COMMAND masterlabpro_sound_exciter_test "$<TARGET_FILE:mlp_z_sound_exciter>")
 
 add_executable(masterlabpro_module_loader_test tests/module_loader.cpp src/ModuleLoader.cpp)
 target_include_directories(masterlabpro_module_loader_test PRIVATE src sdk)
@@ -206,10 +215,10 @@ target_compile_definitions(masterlabpro_module_benchmark PRIVATE
   TEST_SHARED_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
 add_dependencies(masterlabpro_module_benchmark mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export mlp_incompatible)
 
-foreach(target mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export mlp_incompatible mlp_z_spectral_eq mlp_z_dynamic_eq mlp_z_stabilizer mlp_z_bass_architect mlp_z_transient_processor
+foreach(target mlp_unity mlp_gain mlp_saturation mlp_delay mlp_missing_export mlp_incompatible mlp_z_spectral_eq mlp_z_dynamic_eq mlp_z_stabilizer mlp_z_bass_architect mlp_z_transient_processor mlp_z_sound_exciter
                masterlabpro_module_loader_test masterlabpro_module_matrix_test masterlabpro_modular_graph_test
                masterlabpro_graph_concurrency_test masterlabpro_module_rack_host_test masterlabpro_module_benchmark
-               masterlabpro_spectral_eq_test masterlabpro_dynamic_eq_test masterlabpro_stabilizer_test masterlabpro_bass_architect_test masterlabpro_transient_processor_test)
+               masterlabpro_spectral_eq_test masterlabpro_dynamic_eq_test masterlabpro_stabilizer_test masterlabpro_bass_architect_test masterlabpro_transient_processor_test masterlabpro_sound_exciter_test)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /WX /permissive-)
   else()
@@ -302,7 +311,7 @@ if(MASTERLABPRO_VST3)
   if(NOT WIN32)
     target_link_libraries(MasterLabPro PRIVATE ${CMAKE_DL_LIBS})
   endif()
-  add_dependencies(MasterLabPro mlp_unity mlp_gain mlp_saturation mlp_delay mlp_z_input_compressor mlp_z_stereo_architect mlp_z_spectral_eq mlp_z_dynamic_eq mlp_z_stabilizer mlp_z_bass_architect mlp_z_transient_processor)
+  add_dependencies(MasterLabPro mlp_unity mlp_gain mlp_saturation mlp_delay mlp_z_input_compressor mlp_z_stereo_architect mlp_z_spectral_eq mlp_z_dynamic_eq mlp_z_stabilizer mlp_z_bass_architect mlp_z_transient_processor mlp_z_sound_exciter)
 endif()
 
 if(MASTERLABPRO_VST3 AND WIN32)
@@ -318,5 +327,5 @@ if(MASTERLABPRO_VST3)
   target_include_directories(masterlabpro_plugin_editor_regression PRIVATE src sdk)
   target_link_libraries(masterlabpro_plugin_editor_regression PRIVATE juce::juce_audio_utils juce::juce_gui_extra ${CMAKE_DL_LIBS})
   target_compile_definitions(masterlabpro_plugin_editor_regression PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 MLP_EDITOR_TEST=1)
-  add_dependencies(masterlabpro_plugin_editor_regression mlp_z_dynamic_eq mlp_z_stabilizer mlp_z_bass_architect mlp_z_transient_processor)
+  add_dependencies(masterlabpro_plugin_editor_regression mlp_z_dynamic_eq mlp_z_stabilizer mlp_z_bass_architect mlp_z_transient_processor mlp_z_sound_exciter)
 endif()
