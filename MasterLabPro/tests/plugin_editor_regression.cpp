@@ -12,6 +12,7 @@
 #include "masterlabpro_bass_architect.h"
 #include "masterlabpro_transient_processor.h"
 #include "masterlabpro_sound_exciter.h"
+#include "masterlabpro_final_maximizer.h"
 #include <memory>
 #include <vector>
 #include <iostream>
@@ -634,4 +635,60 @@ int main(int argc,char** argv){
  editor.reset();exciter->releaseResources();
  std::cout<<"PASS Sound Exciter rack, Character attachment and PDC, H2 amplitude "
           <<h2Before<<" -> "<<h2After<<'\n';
+
+ auto maximizer=create();maximizer->prepareToPlay(48000,256);
+ state.modules[0].typeHi=MLP_FINAL_MAXIMIZER_TYPE_HI;
+ state.modules[0].typeLo=MLP_FINAL_MAXIMIZER_TYPE_LO;
+ state.modules[0].parameters={{2,-1.},{3,0.},{4,0.}};
+ if(!ml::RackStateCodec::encode(state,bytes))return 166;
+ maximizer->setStateInformation(bytes.data(),int(bytes.size()));
+ editor.reset(maximizer->createEditor());tiles=find<ml::RackTiles>(*editor);
+ if(!tiles)return 167;
+ tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ auto* maximizerPanel=named(*editor,"Final Maximizer Panel");
+ if(!maximizerPanel)return 168;
+ auto* drive=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Input Gain"));
+ auto* ceiling=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Ceiling"));
+ if(!drive||!ceiling||drive->getValue()!=0.||drive->getSliderStyle()!=juce::Slider::LinearHorizontal)return 169;
+ juce::AudioBuffer<float> maxAudio(2,256);juce::MidiBuffer maxMidi;
+ double dryMaxPower=0.,drivenMaxPower=0.;
+ float limitedPeak=0.f;
+ for(int block=0;block<1200;++block){
+  if(block==64)drive->setValue(.75,juce::sendNotificationSync);
+  for(int i=0;i<256;++i){
+   const auto at=block*256+i;
+   const float gain=block<160?.08f:(block%12<8?.43f:.08f);
+   const float value=gain*float(std::sin(2.*std::numbers::pi*1000.*at/48000.));
+   maxAudio.setSample(0,i,value);maxAudio.setSample(1,i,value);
+  }
+  maximizer->processBlock(maxAudio,maxMidi);
+  if(block%6==5){juce::Thread::sleep(8);juce::Timer::callPendingTimersSynchronously();}
+  for(int i=0;i<256;++i){
+   const auto sample=maxAudio.getSample(0,i);
+   if(block>=32&&block<64)dryMaxPower+=double(sample)*sample;
+   if(block>=128&&block<160)drivenMaxPower+=double(sample)*sample;
+   if(block>=192)limitedPeak=std::max(limitedPeak,std::abs(sample));
+  }
+ }
+ if(!(dryMaxPower>0.&&drivenMaxPower>45.*dryMaxPower&&limitedPeak>.71f&&limitedPeak<=.8913f&&maximizer->getLatencySamples()==378)){
+  std::cerr<<"Final Maximizer power "<<dryMaxPower<<" -> "<<drivenMaxPower<<", peak "<<limitedPeak<<", PDC "<<maximizer->getLatencySamples()<<'\n';
+  return 170;
+ }
+ auto* maxVisual=named(*maximizerPanel,"Final Maximizer Visualizer");
+ if(!maxVisual||maxVisual->getComponentID()!="maximizer-visualizer-live")return 171;
+ editor->setSize(1586,992);
+ if(!saveSnapshot(*editor,"final-maximizer-rack.png"))return 172;
+ editor->setSize(800,500);
+ if(!maximizerPanel->getLocalBounds().contains(ceiling->getBounds())||ceiling->getHeight()<8||
+    !saveSnapshot(*editor,"final-maximizer-compact.png"))return 173;
+ auto* maxFocus=named(*maximizerPanel,"MODULE FOCUS");
+ if(!maxFocus)return 174;
+ click(*maxFocus);
+ if(tiles->isVisible()||!saveSnapshot(*editor,"final-maximizer-focus.png"))return 175;
+ click(*maxFocus);
+ if(!tiles->isVisible())return 176;
+ editor.reset();maximizer->releaseResources();
+ std::cout<<"PASS Final Maximizer rack and PDC, input gain "
+          <<10.*std::log10(drivenMaxPower/dryMaxPower)<<" dB RMS, peak "
+          <<20.*std::log10(limitedPeak)<<" dBFS\n";
 }

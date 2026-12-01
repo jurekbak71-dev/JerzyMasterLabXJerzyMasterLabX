@@ -19,6 +19,7 @@
 #include "../sdk/masterlabpro_bass_architect.h"
 #include "../sdk/masterlabpro_transient_processor.h"
 #include "../sdk/masterlabpro_sound_exciter.h"
+#include "../sdk/masterlabpro_final_maximizer.h"
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include <bit>
 #include <array>
@@ -80,7 +81,7 @@ public:
  const juce::File& dataRoot()const noexcept{return dataDirectory;}
  RackOrder editorOrder(){const std::lock_guard<std::mutex> lock(controlMutex);return order;}
  struct EditorParameterInfo{juce::AudioParameterFloat* parameter;float neutral;juce::String name,unit;double minimum,maximum,step;uint32_t flags;};
- struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false,stabilizer=false,bass=false,transient=false,exciter=false;};
+ struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false,stabilizer=false,bass=false,transient=false,exciter=false,maximizer=false;};
  std::optional<EditorModuleInfo> editorModule(uint64_t id){
   if(!id)return std::nullopt;
   const std::lock_guard<std::mutex> lock(controlMutex);const auto* d=host->descriptor(id);const auto lane=host->automationLane(id);
@@ -94,6 +95,7 @@ public:
   result.bass=d->type_id_hi==MLP_BASS_ARCHITECT_TYPE_HI&&d->type_id_lo==MLP_BASS_ARCHITECT_TYPE_LO&&d->parameter_count==MLP_BASS_ARCHITECT_PARAMETER_COUNT;
   result.transient=d->type_id_hi==MLP_TRANSIENT_PROCESSOR_TYPE_HI&&d->type_id_lo==MLP_TRANSIENT_PROCESSOR_TYPE_LO&&d->parameter_count==MLP_TRANSIENT_PROCESSOR_PARAMETER_COUNT;
   result.exciter=d->type_id_hi==MLP_SOUND_EXCITER_TYPE_HI&&d->type_id_lo==MLP_SOUND_EXCITER_TYPE_LO&&d->parameter_count==MLP_SOUND_EXCITER_PARAMETER_COUNT;
+  result.maximizer=d->type_id_hi==MLP_FINAL_MAXIMIZER_TYPE_HI&&d->type_id_lo==MLP_FINAL_MAXIMIZER_TYPE_LO&&d->parameter_count==MLP_FINAL_MAXIMIZER_PARAMETER_COUNT;
   for(uint32_t i=0;i<d->parameter_count;++i){const auto& v=d->parameters[i];result.parameters.push_back({params[ParameterRegistry::hostIndex(lane,i)],float(normalize(v,v.neutral_value)),juce::String::fromUTF8(v.name),juce::String::fromUTF8(v.unit?v.unit:""),v.minimum,v.maximum,v.step,v.flags});}
   return result;
  }
@@ -1008,9 +1010,9 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
  public:
   Panel(const PluginProcessor::EditorModuleInfo& info,juce::Image cap,juce::Image pointer,std::function<void()> remove,
         std::function<void(bool)> focusChanged={},std::function<void(bool)> deltaChanged={}){
-   setName(info.exciter?"Sound Exciter Panel":info.transient?"Transient Processor Panel":info.bass?"Bass Architect Panel":"MasterLabPro Module Panel");
-   stabilizer=info.stabilizer;transient=info.transient;exciter=info.exciter;
-   analyzer=stabilizer||info.bass||transient||exciter;
+   setName(info.maximizer?"Final Maximizer Panel":info.exciter?"Sound Exciter Panel":info.transient?"Transient Processor Panel":info.bass?"Bass Architect Panel":"MasterLabPro Module Panel");
+   stabilizer=info.stabilizer;transient=info.transient;exciter=info.exciter;maximizer=info.maximizer;
+   analyzer=stabilizer||info.bass||transient||exciter||maximizer;
    title.setText(info.name,juce::dontSendNotification);addAndMakeVisible(title);
    if(!analyzer)for(const auto& parameter:info.parameters)if(parameter.parameter){
     auto knob=std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,juce::Colour(0xff58bde8),parameter.name,[parameter,isStabilizer=stabilizer](float normalized){
@@ -1042,10 +1044,12 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      f.slider.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
      f.slider.setLookAndFeel(&faderLook);
      f.slider.setDoubleClickReturnValue(true,parameter.neutral);
-     f.slider.onValueChange=[&f,parameter]{
+     f.slider.onValueChange=[this,&f,parameter]{
       MlpParameterDescriptor d{};
       d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.step=parameter.step;d.flags=parameter.flags;
-      f.value.setText(juce::String(automationValue(d,f.slider.getValue()),1)+" "+parameter.unit,juce::dontSendNotification);
+      const auto value=automationValue(d,f.slider.getValue());
+      if(maximizer&&parameter.name=="Ceiling"){maximizerCeiling=float(value);visualizer.repaint();}
+      f.value.setText(juce::String(value,1)+" "+parameter.unit,juce::dontSendNotification);
      };
      addAndMakeVisible(f.label);addAndMakeVisible(f.value);addAndMakeVisible(f.slider);
      f.attachment=std::make_unique<juce::SliderParameterAttachment>(*parameter.parameter,f.slider);
@@ -1064,8 +1068,16 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      tame.setClickingTogglesState(true);addAndMakeVisible(tame);
      tameAttachment=std::make_unique<juce::ButtonParameterAttachment>(*info.parameters[10].parameter,tame);
     }
+    if(maximizer){
+     tame.setName("Adaptive Release");
+     tame.setClickingTogglesState(true);addAndMakeVisible(tame);
+     tameAttachment=std::make_unique<juce::ButtonParameterAttachment>(*info.parameters[8].parameter,tame);
+     traceButtons[0].setButtonText("INPUT TP");
+     traceButtons[1].setButtonText("OUTPUT TP");
+     traceButtons[2].setButtonText("LIMITER GR");
+    }
     bypass.setClickingTogglesState(true);addAndMakeVisible(bypass);
-    bypassAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[exciter?11u:stabilizer?9u:8u].parameter,[this](float value){
+    bypassAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[exciter?11u:(stabilizer||maximizer)?9u:8u].parameter,[this](float value){
      const bool off=value>.5f;
      bypass.setToggleState(off,juce::dontSendNotification);
      bypass.setButtonText(off?"OFF":"ON");
@@ -1079,8 +1091,8 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      auto& trace=traceButtons[i];trace.setClickingTogglesState(true);trace.setToggleState(true,juce::dontSendNotification);
      trace.onClick=[this]{visualizer.repaint();};addAndMakeVisible(trace);
     }
-    visualizer.setName(stabilizer?"Stabilizer Visualizer":transient?"Transient Visualizer":exciter?"Sound Exciter Visualizer":"Bass Architect Visualizer");
-    visualizer.setComponentID(stabilizer?"stabilizer-visualizer-waiting":transient?"transient-visualizer-waiting":exciter?"exciter-visualizer-waiting":"bass-visualizer-waiting");
+    visualizer.setName(maximizer?"Final Maximizer Visualizer":stabilizer?"Stabilizer Visualizer":transient?"Transient Visualizer":exciter?"Sound Exciter Visualizer":"Bass Architect Visualizer");
+    visualizer.setComponentID(maximizer?"maximizer-visualizer-waiting":stabilizer?"stabilizer-visualizer-waiting":transient?"transient-visualizer-waiting":exciter?"exciter-visualizer-waiting":"bass-visualizer-waiting");
     addAndMakeVisible(visualizer);visualizer.toBack();addAndMakeVisible(focusButton);
     focusButton.onClick=[this,callback=std::move(focusChanged)]{
      focused=!focused;
@@ -1102,7 +1114,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     visualizer.setBounds(glassInset,glassInset,std::max(0,split-2*glassInset),std::max(0,height-2*glassInset));
     auto toggles=visualizer.getBounds().reduced(34,1);
     const int toggleWidth=std::min(148,toggles.getWidth()*22/100);
-    toggles=toggles.withTrimmedTop(toggles.getHeight()/10)
+    toggles=toggles.withTrimmedTop(toggles.getHeight()/(maximizer?12:10))
                    .removeFromTop(std::clamp(toggles.getHeight()/18,18,35));
     toggles=toggles.withSizeKeepingCentre(toggleWidth*3,toggles.getHeight());
     for(auto& trace:traceButtons)trace.setBounds(toggles.removeFromLeft(toggleWidth).reduced(2,0));
@@ -1115,9 +1127,9 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     focusButton.setBounds(actionRow.reduced(2,1));
     if(!focused)focusButton.setButtonText(split<390?"FOCUS":"MODULE FOCUS");
     auto switches=bay.removeFromBottom(28);
-    if(stabilizer||exciter){
+    if(stabilizer||exciter||maximizer){
      tame.setBounds(switches.removeFromLeft(switches.getWidth()*62/100).reduced(2,1));
-     tame.setButtonText(exciter?"AUTO GAIN":tame.getWidth()<116?"TAME":"TAME TRANSIENTS");
+     tame.setButtonText(maximizer?(tame.getWidth()<116?"ADAPT":"ADAPTIVE RELEASE"):exciter?"AUTO GAIN":tame.getWidth()<116?"TAME":"TAME TRANSIENTS");
     }
     deltaListen.setBounds(switches.reduced(2,1));
     const size_t choiceCount=stabilizer?choices.size():exciter?1u:0u;
@@ -1154,7 +1166,21 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   void setResponse(const std::array<float,MLP_STABILIZER_RESPONSE_SIZE>& value){
    response=value;haveResponse=true;visualizer.repaint();
   }
+  bool displaysMaximizer() const noexcept {return maximizer;}
+  void setMaximizerLast(bool last){
+   if(maximizerLast!=last){maximizerLast=last;visualizer.repaint();}
+  }
+  void acceptMaximizerReadings(uint64_t peaks,uint64_t reduction,double seconds,uint64_t epoch){
+   auto unpack=[](uint64_t value){return std::bit_cast<float>(uint32_t(value));};
+   if(maximizerEpoch!=epoch){maximizerNext=maximizerCount=0;maximizerEpoch=epoch;}
+   maximizerHistory[maximizerNext]={unpack(peaks>>32),unpack(peaks),unpack(reduction>>32),seconds};
+   maximizerNext=(maximizerNext+1)%maximizerHistory.size();
+   maximizerCount=std::min(maximizerCount+1,maximizerHistory.size());
+   visualizer.setComponentID("maximizer-visualizer-live");
+   visualizer.repaint();
+  }
   void acceptAnalysis(const AnalysisFrame& frame){
+   if(maximizer)return;
    if(transient){
     constexpr std::size_t bins=256,samplesPerBin=fftSize/bins;
     for(size_t trace=0;trace<envelope.size();++trace)for(size_t bin=0;bin<bins;++bin){
@@ -1203,14 +1229,15 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     g.setFont(juce::FontOptions(std::min(15.f,labelSize+2.f)));
     g.setColour(juce::Colour(0xffd2e3e7));
     auto heading=area.toNearestInt().reduced(12,4).removeFromTop(15);
-    if(panel.exciter){
+    if(panel.exciter||panel.maximizer){
      auto status=heading.removeFromRight(70);
-     g.drawFittedText("4x OS",status,juce::Justification::centredRight,1);
+     g.drawFittedText(panel.maximizer?"4x TP":"4x OS",status,juce::Justification::centredRight,1);
     }
     g.drawFittedText(panel.stabilizer?"STABILIZER  -  ADAPTIVE CORRECTION":panel.transient?"TRANSIENT PROCESSOR  -  PEAK ENVELOPE":
-                     panel.exciter?"SOUND EXCITER  -  HARMONIC ANALYSIS":"BASS ARCHITECT  -  SIGNAL ANALYSIS",
+                     panel.maximizer?"FINAL MAXIMIZER":panel.exciter?"SOUND EXCITER  -  HARMONIC ANALYSIS":"BASS ARCHITECT  -  SIGNAL ANALYSIS",
                      heading,juce::Justification::centredLeft,1);
     if(panel.transient){drawTransientEnvelope(g,graph,labelSize);return;}
+    if(panel.maximizer){drawMaximizerHistory(g,graph,labelSize);return;}
     g.setFont(juce::FontOptions(labelSize));
     g.setColour(juce::Colour(0xffb3bec6));
     g.drawFittedText(panel.stabilizer?"dB":"dBFS",{int(area.getX()+3),int(graph.getY())-17,34,13},
@@ -1292,6 +1319,69 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     }
    }
   private:
+   void drawMaximizerHistory(juce::Graphics& g,juce::Rectangle<float> graph,float labelSize){
+    const std::array colours{juce::Colour(0xff9abae4),juce::Colour(0xff50e9d8),juce::Colour(0xffffad6f)};
+    const auto peakY=[&](float db){return graph.getY()+graph.getHeight()*(6.f-std::clamp(db,-54.f,6.f))/60.f;};
+    const auto reductionY=[&](float db){return graph.getY()+graph.getHeight()*std::clamp(db,0.f,18.f)/18.f;};
+    g.setFont(juce::FontOptions(labelSize));
+    for(int tick=0;tick<=6;++tick){
+     const float y=graph.getY()+graph.getHeight()*float(tick)/6.f;
+     g.setColour(juce::Colour(0xff283a43));g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());
+     g.setColour(colours[0]);g.drawText(juce::String(6-tick*10),int(graph.getX())-34,int(y)-7,28,14,juce::Justification::right);
+     g.setColour(colours[2]);g.drawText(juce::String(tick*3),int(graph.getRight())+5,int(y)-7,28,14,juce::Justification::left);
+    }
+    for(int tick=0;tick<=3;++tick){
+     const float x=graph.getX()+graph.getWidth()*float(tick)/3.f;
+     g.setColour(juce::Colour(0xff283a43));g.drawVerticalLine(int(x),graph.getY(),graph.getBottom());
+     g.setColour(juce::Colour(0xffb3bec6));g.drawText(juce::String((tick-3)*2)+" s",int(x)-17,int(graph.getBottom()+4),34,13,juce::Justification::centred);
+    }
+    const auto ceilingY=peakY(panel.maximizerCeiling);
+    g.setColour(colours[1].withAlpha(.46f));
+    g.drawHorizontalLine(int(ceilingY),graph.getX(),graph.getRight());
+    if(panel.maximizerCount==0){
+     g.setColour(juce::Colour(0xffb3bec6));g.drawFittedText("PLAY AUDIO TO ANALYZE",graph.toNearestInt(),juce::Justification::centred,1);
+    }else{
+     const auto capacity=panel.maximizerHistory.size();
+     const auto& reading=panel.maximizerHistory[(panel.maximizerNext+capacity-1)%capacity];
+     auto readout=graph.toNearestInt().translated(0,-20).withHeight(16);
+     for(size_t trace=0;trace<3;++trace){
+      const auto text=trace==0?"IN "+juce::String(reading.input,1)+" dBTP":
+                      trace==1?"OUT "+juce::String(reading.output,1)+" dBTP":"GR "+juce::String(reading.reduction,1)+" dB";
+      g.setColour(colours[trace]);
+      g.drawFittedText(text,readout.removeFromLeft(int(graph.getWidth())/3),juce::Justification::centred,1,.65f);
+      if(!panel.traceButtons[trace].getToggleState())continue;
+      juce::Graphics::ScopedSaveState clipping(g);
+      g.reduceClipRegion(graph.getSmallestIntegerContainer().expanded(0,1));
+      juce::Path path;
+      juce::Point<float> first,previous;
+      bool started=false;
+      for(size_t i=0;i<panel.maximizerCount;++i){
+       const auto& point=panel.maximizerHistory[(panel.maximizerNext+capacity-panel.maximizerCount+i)%capacity];
+       if(reading.seconds-point.seconds>6.)continue;
+       const auto x=graph.getRight()-graph.getWidth()*float((reading.seconds-point.seconds)/6.);
+       const auto y=trace==0?peakY(point.input):trace==1?peakY(point.output):reductionY(point.reduction);
+       if(!started){first={x,y};path.startNewSubPath(first);started=true;}
+       else{
+        const auto control=(x-previous.x)*.34f;
+        path.cubicTo(previous.x+control,previous.y,x-control,y,x,y);
+       }
+       previous={x,y};
+      }
+      if(trace==2){
+       auto fill=path;
+       fill.lineTo(graph.getRight(),graph.getY());
+       fill.lineTo(first.x,graph.getY());
+       fill.closeSubPath();
+       g.setColour(colours[trace].withAlpha(.13f));g.fillPath(fill);
+      }
+      g.setColour(colours[trace]);g.strokePath(path,juce::PathStrokeType(trace==1?1.8f:1.2f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+     }
+    }
+    if(!panel.maximizerLast){
+     auto notice=graph.toNearestInt().withY(int(graph.getBottom()+18)).withHeight(14);
+     g.setColour(colours[2]);g.drawFittedText("PLACE LAST FOR FINAL PEAK CONTROL",notice,juce::Justification::centred,1,.75f);
+    }
+   }
    void drawTransientEnvelope(juce::Graphics& g,juce::Rectangle<float> graph,float labelSize){
     g.setFont(juce::FontOptions(labelSize));
     for(int db:{0,-12,-24,-36,-48,-60}){
@@ -1329,7 +1419,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    }
    Panel& panel;
   };
-  bool stabilizer=false,transient=false,exciter=false,analyzer=false,haveSpectrum=false,haveResponse=false,focused=false;
+  bool stabilizer=false,transient=false,exciter=false,maximizer=false,analyzer=false,haveSpectrum=false,haveResponse=false,focused=false;
+  struct MaximizerReading{float input=-120.f,output=-120.f,reduction=0.f;double seconds=0.;};
+  std::array<MaximizerReading,300> maximizerHistory{};
+  size_t maximizerNext=0,maximizerCount=0;
+  uint64_t maximizerEpoch=0;
+  float maximizerCeiling=-1.f;
+  bool maximizerLast=true;
   std::array<std::array<float,256>,3> envelope{};
   double timeWindowMs=1000.*fftSize/48000.;
   std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
@@ -1467,7 +1563,7 @@ private:
     [safe](bool focus){if(safe!=nullptr)safe->setModuleFocus(focus);});
    dynamicEqPanel=panel.get();rack.setModuleEditor(std::move(panel),true);dynamicEqPanel->setFocused(true);
   }
-  else if(info->stabilizer||info->bass||info->transient||info->exciter){
+  else if(info->stabilizer||info->bass||info->transient||info->exciter||info->maximizer){
    scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
    auto panel=std::make_unique<Panel>(*info,cap,pointer,std::move(remove),[safe](bool focus){
     if(safe==nullptr)return;
@@ -1498,11 +1594,34 @@ private:
   }
   ModuleRackMeters m;for(int i=0;i<7&&p.readMeters(m);++i)rack.setGlobalLevels(m.input,m.output);
   if(stabilizerPanel){
-   std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
-   if(p.stabilizerResponse(selected,response))stabilizerPanel->setResponse(response);
+   if(stabilizerPanel->displaysMaximizer()){
+    const auto& slots=order.slots();
+    const auto last=std::find_if(slots.rbegin(),slots.rend(),[](auto id){return id!=0;});
+    stabilizerPanel->setMaximizerLast(last==slots.rend()||*last==selected);
+   }else{
+    std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
+    if(p.stabilizerResponse(selected,response))stabilizerPanel->setResponse(response);
+   }
   }
-  bool got=false;for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){const bool accepted=history.accept(frame);got=accepted||got;if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);if(accepted&&stabilizerPanel&&frame.sourceId==selected)stabilizerPanel->acceptAnalysis(frame);}
+  bool got=false;
+  double maximizerSeconds=0.;
+  uint64_t analysisEpoch=0;
+  for(int i=0;i<4&&p.readAnalysis(frame);++i)if(frame.sourceId==(scope.getToggleState()?selected:0)){
+   const bool accepted=history.accept(frame);got=accepted||got;
+   if(accepted&&compressorPanel)compressorPanel->acceptAnalysis(frame);
+   if(accepted&&spectralPanel)spectralPanel->acceptAnalysis(frame);
+   if(accepted&&stabilizerPanel&&frame.sourceId==selected){
+    if(stabilizerPanel->displaysMaximizer()){
+     maximizerSeconds=double(frame.endSample)/frame.sampleRate;
+     analysisEpoch=frame.epoch;
+    }else stabilizerPanel->acceptAnalysis(frame);
+   }
+  }
   if(!got)return;
+  if(maximizerSeconds>0.){
+   stabilizerPanel->acceptMaximizerReadings(p.moduleDynamics(selected,MLP_MAXIMIZER_PEAKS_FIELD),
+                                           p.moduleDynamics(selected,MLP_MAXIMIZER_REDUCTION_FIELD),maximizerSeconds,analysisEpoch);
+  }
   rack.setSpectrum(spectralDisplay.traces(history,1./30.),float(std::min(20000.,history.sampleRate()*.5)));
   auto images=renderSpectralCurtain(history,true);
   rack.setHeatmaps(images[0],images[1],images[2]);
