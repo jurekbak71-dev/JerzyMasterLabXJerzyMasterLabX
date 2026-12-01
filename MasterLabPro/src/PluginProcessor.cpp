@@ -16,6 +16,7 @@
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include "../sdk/masterlabpro_dynamic_eq.h"
 #include "../sdk/masterlabpro_stabilizer.h"
+#include "../sdk/masterlabpro_bass_architect.h"
 #include "../sdk/masterlabpro_spectral_eq_filter.h"
 #include <bit>
 #include <array>
@@ -77,7 +78,7 @@ public:
  const juce::File& dataRoot()const noexcept{return dataDirectory;}
  RackOrder editorOrder(){const std::lock_guard<std::mutex> lock(controlMutex);return order;}
  struct EditorParameterInfo{juce::AudioParameterFloat* parameter;float neutral;juce::String name,unit;double minimum,maximum,step;uint32_t flags;};
- struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false,stabilizer=false;};
+ struct EditorModuleInfo{juce::String name;std::vector<EditorParameterInfo> parameters;bool compressor=false,stereo=false,spectralEq=false,dynamicEq=false,stabilizer=false,bass=false;};
  std::optional<EditorModuleInfo> editorModule(uint64_t id){
   if(!id)return std::nullopt;
   const std::lock_guard<std::mutex> lock(controlMutex);const auto* d=host->descriptor(id);const auto lane=host->automationLane(id);
@@ -88,6 +89,7 @@ public:
   result.spectralEq=d->type_id_hi==MLP_SPECTRAL_EQ_TYPE_HI&&d->type_id_lo==MLP_SPECTRAL_EQ_TYPE_LO&&d->parameter_count==MLP_SPECTRAL_EQ_PARAMETER_COUNT;
   result.dynamicEq=d->type_id_hi==MLP_DYNAMIC_EQ_TYPE_HI&&d->type_id_lo==MLP_DYNAMIC_EQ_TYPE_LO&&d->parameter_count==MLP_DYNAMIC_EQ_PARAMETER_COUNT;
   result.stabilizer=d->type_id_hi==MLP_STABILIZER_TYPE_HI&&d->type_id_lo==MLP_STABILIZER_TYPE_LO&&d->parameter_count==MLP_STABILIZER_PARAMETER_COUNT;
+  result.bass=d->type_id_hi==MLP_BASS_ARCHITECT_TYPE_HI&&d->type_id_lo==MLP_BASS_ARCHITECT_TYPE_LO&&d->parameter_count==MLP_BASS_ARCHITECT_PARAMETER_COUNT;
   for(uint32_t i=0;i<d->parameter_count;++i){const auto& v=d->parameters[i];result.parameters.push_back({params[ParameterRegistry::hostIndex(lane,i)],float(normalize(v,v.neutral_value)),juce::String::fromUTF8(v.name),juce::String::fromUTF8(v.unit?v.unit:""),v.minimum,v.maximum,v.step,v.flags});}
   return result;
  }
@@ -966,8 +968,10 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
  public:
   Panel(const PluginProcessor::EditorModuleInfo& info,juce::Image cap,juce::Image pointer,std::function<void()> remove,
         std::function<void(bool)> focusChanged={},std::function<void(bool)> deltaChanged={}){
-   setName("MasterLabPro Module Panel");stabilizer=info.stabilizer;title.setText(info.name,juce::dontSendNotification);addAndMakeVisible(title);
-   if(!stabilizer)for(const auto& parameter:info.parameters)if(parameter.parameter){
+   setName(info.bass?"Bass Architect Panel":"MasterLabPro Module Panel");
+   stabilizer=info.stabilizer;analyzer=info.stabilizer||info.bass;
+   title.setText(info.name,juce::dontSendNotification);addAndMakeVisible(title);
+   if(!analyzer)for(const auto& parameter:info.parameters)if(parameter.parameter){
     auto knob=std::make_unique<RotaryParameterControl>(*parameter.parameter,parameter.neutral,cap,pointer,juce::Colour(0xff58bde8),parameter.name,[parameter,isStabilizer=stabilizer](float normalized){
      MlpParameterDescriptor d{};d.minimum=parameter.minimum;d.maximum=parameter.maximum;d.step=parameter.step;d.flags=parameter.flags;
      const double value=automationValue(d,normalized);
@@ -979,12 +983,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     controlStrip.addAndMakeVisible(*knob);knobs.push_back(std::move(knob));
    }
    addAndMakeVisible(button);button.onClick=std::move(remove);
-   if(stabilizer){
+   if(analyzer){
     setInterceptsMouseClicks(false,true);
     faderLook.thumb=cap;
-    title.setText("STABILIZER",juce::dontSendNotification);
+    title.setText(info.name.toUpperCase(),juce::dontSendNotification);
     title.setFont(juce::FontOptions(15.f,juce::Font::bold));
-    const std::array<size_t,8> indices{0,2,3,6,7,8,1,4};
+    const std::array<size_t,8> indices=stabilizer?std::array<size_t,8>{0,2,3,6,7,8,1,4}:
+                                                  std::array<size_t,8>{0,1,2,3,4,5,6,7};
     for(size_t i=0;i<indices.size();++i){
      const auto parameter=info.parameters[indices[i]];
      auto& f=faders[i];
@@ -1006,13 +1011,15 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      f.attachment=std::make_unique<juce::SliderParameterAttachment>(*parameter.parameter,f.slider);
      f.slider.onValueChange();
     }
-    bindChoice(choices[0],info.parameters[5],{"Shape","Cut"});
-    bindChoice(choices[1],info.parameters[10],{"Neutral","Electronic","Acoustic"});
-    bindChoice(choices[2],info.parameters[11],{"Legacy","Clean","Strong","Extreme"});
-    tame.setClickingTogglesState(true);addAndMakeVisible(tame);
-    tameAttachment=std::make_unique<juce::ButtonParameterAttachment>(*info.parameters[12].parameter,tame);
+    if(stabilizer){
+     bindChoice(choices[0],info.parameters[5],{"Shape","Cut"});
+     bindChoice(choices[1],info.parameters[10],{"Neutral","Electronic","Acoustic"});
+     bindChoice(choices[2],info.parameters[11],{"Legacy","Clean","Strong","Extreme"});
+     tame.setClickingTogglesState(true);addAndMakeVisible(tame);
+     tameAttachment=std::make_unique<juce::ButtonParameterAttachment>(*info.parameters[12].parameter,tame);
+    }
     bypass.setClickingTogglesState(true);addAndMakeVisible(bypass);
-    bypassAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[9].parameter,[this](float value){
+    bypassAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[stabilizer?9u:8u].parameter,[this](float value){
      const bool off=value>.5f;
      bypass.setToggleState(off,juce::dontSendNotification);
      bypass.setButtonText(off?"OFF":"ON");
@@ -1026,7 +1033,8 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      auto& trace=traceButtons[i];trace.setClickingTogglesState(true);trace.setToggleState(true,juce::dontSendNotification);
      trace.onClick=[this]{visualizer.repaint();};addAndMakeVisible(trace);
     }
-    visualizer.setName("Stabilizer Visualizer");visualizer.setComponentID("stabilizer-visualizer-waiting");
+    visualizer.setName(stabilizer?"Stabilizer Visualizer":"Bass Architect Visualizer");
+    visualizer.setComponentID(stabilizer?"stabilizer-visualizer-waiting":"bass-visualizer-waiting");
     addAndMakeVisible(visualizer);visualizer.toBack();addAndMakeVisible(focusButton);
     focusButton.onClick=[this,callback=std::move(focusChanged)]{
      focused=!focused;
@@ -1034,12 +1042,12 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      if(callback)callback(focused);
     };
    }
-   if(!stabilizer){addAndMakeVisible(viewport);viewport.setViewedComponent(&controlStrip,false);viewport.setScrollBarsShown(false,true);}
+   if(!analyzer){addAndMakeVisible(viewport);viewport.setViewedComponent(&controlStrip,false);viewport.setScrollBarsShown(false,true);}
   }
   ~Panel()override{for(auto& f:faders)f.slider.setLookAndFeel(nullptr);}
   void setDelta(bool value){deltaListen.setToggleState(value,juce::dontSendNotification);}
   void resized()override{
-   if(stabilizer){
+   if(analyzer){
     const auto nominalChart=signalRailLayout[1];
     const auto nominalBay=signalRailLayout[6];
     const int split=juce::roundToInt(double(getWidth())*(nominalBay.x-nominalChart.x)/(nominalBay.x+nominalBay.w-nominalChart.x));
@@ -1061,11 +1069,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     focusButton.setBounds(actionRow.reduced(2,1));
     if(!focused)focusButton.setButtonText(split<390?"FOCUS":"MODULE FOCUS");
     auto switches=bay.removeFromBottom(28);
-    tame.setBounds(switches.removeFromLeft(switches.getWidth()*62/100).reduced(2,1));
-    tame.setButtonText(tame.getWidth()<116?"TAME":"TAME TRANSIENTS");
+    if(stabilizer){
+     tame.setBounds(switches.removeFromLeft(switches.getWidth()*62/100).reduced(2,1));
+     tame.setButtonText(tame.getWidth()<116?"TAME":"TAME TRANSIENTS");
+    }
     deltaListen.setBounds(switches.reduced(2,1));
-    int rows=int(choices.size()+faders.size());
-    for(auto& c:choices){
+    int rows=int(faders.size()+(stabilizer?choices.size():0u));
+    if(stabilizer)for(auto& c:choices){
      auto row=bay.removeFromTop(bay.getHeight()/rows--).reduced(0,1);
      c.label.setBounds(row.removeFromLeft(row.getWidth()*36/100));
      c.box.setBounds(row.reduced(1,std::max(0,(row.getHeight()-25)/2)));
@@ -1095,7 +1105,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   void setResponse(const std::array<float,MLP_STABILIZER_RESPONSE_SIZE>& value){
    response=value;haveResponse=true;visualizer.repaint();
   }
-  void acceptAnalysis(const AnalysisFrame& frame){if(stabilizer&&moduleHistory.accept(frame)){haveSpectrum=true;visualizer.setComponentID("stabilizer-visualizer-live");visualizer.repaint();}}
+  void acceptAnalysis(const AnalysisFrame& frame){
+   if(analyzer&&moduleHistory.accept(frame)){
+    haveSpectrum=true;
+    visualizer.setComponentID(stabilizer?"stabilizer-visualizer-live":"bass-visualizer-live");
+    visualizer.repaint();
+   }
+  }
  private:
   void bindChoice(Choice& control,const PluginProcessor::EditorParameterInfo& parameter,const juce::StringArray& values){
    control.label.setText(parameter.name,juce::dontSendNotification);control.label.setFont(juce::FontOptions(12.f));
@@ -1122,14 +1138,17 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     const float labelSize=std::clamp(graph.getWidth()/52.f,8.f,12.f);
     g.setFont(juce::FontOptions(std::min(15.f,labelSize+2.f)));
     g.setColour(juce::Colour(0xffd2e3e7));
-    g.drawFittedText("STABILIZER  -  ADAPTIVE CORRECTION",area.toNearestInt().reduced(12,4).removeFromTop(15),juce::Justification::centredLeft,1);
+    g.drawFittedText(panel.stabilizer?"STABILIZER  -  ADAPTIVE CORRECTION":"BASS ARCHITECT  -  SIGNAL ANALYSIS",
+                     area.toNearestInt().reduced(12,4).removeFromTop(15),juce::Justification::centredLeft,1);
     g.setFont(juce::FontOptions(labelSize));
     g.setColour(juce::Colour(0xffb3bec6));
-    g.drawText("dB",int(area.getX()+10),int(graph.getY())-17,25,13,juce::Justification::right);
-    g.drawText("dBFS",int(graph.getRight()+4),int(graph.getY())-17,33,13,juce::Justification::left);
+    g.drawFittedText(panel.stabilizer?"dB":"dBFS",{int(area.getX()+3),int(graph.getY())-17,34,13},
+                     juce::Justification::right,1);
+    if(panel.stabilizer)g.drawText("dBFS",int(graph.getRight()+4),int(graph.getY())-17,33,13,juce::Justification::left);
     constexpr float responseRange=12.f;
-    for(int db:{-12,-9,-6,-3,0,3,6,9,12}){
-     const float y=graph.getCentreY()-graph.getHeight()*float(db)/(2.f*responseRange);
+    for(int row=0;row<=8;++row){
+     const int db=panel.stabilizer?12-3*row:-9*row;
+     const float y=graph.getY()+graph.getHeight()*float(row)/8.f;
      g.setColour(db==0?juce::Colour(0xff526c75):juce::Colour(0xff283a43));
      g.drawHorizontalLine(int(y),graph.getX(),graph.getRight());
      g.setColour(juce::Colour(0xffb3bec6));
@@ -1173,7 +1192,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
      }
     }
     g.setColour(juce::Colour(0xff91a2ad));
-    for(int db:{0,-18,-36,-54,-72}){
+    if(panel.stabilizer)for(int db:{0,-18,-36,-54,-72}){
      const float y=graph.getY()-graph.getHeight()*float(db)/72.f;
      g.drawText(juce::String(db),int(graph.getRight()+4),int(y)-7,33,14,juce::Justification::left);
     }
@@ -1203,7 +1222,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    }
   private:Panel& panel;
   };
-  bool stabilizer=false,haveSpectrum=false,haveResponse=false,focused=false;
+  bool stabilizer=false,analyzer=false,haveSpectrum=false,haveResponse=false,focused=false;
   std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
   FaderLook faderLook;
   std::array<Fader,8> faders;
@@ -1327,7 +1346,7 @@ private:
     [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);});
    dynamicEqPanel=panel.get();rack.setModuleEditor(std::move(panel),true);dynamicEqPanel->setFocused(true);
   }
-  else if(info->stabilizer){
+  else if(info->stabilizer||info->bass){
    scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
    auto panel=std::make_unique<Panel>(*info,cap,pointer,std::move(remove),[safe](bool focus){
     if(safe==nullptr)return;

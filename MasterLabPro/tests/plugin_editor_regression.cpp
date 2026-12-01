@@ -8,6 +8,7 @@
 #include "masterlabpro_spectral_eq.h"
 #include "masterlabpro_dynamic_eq.h"
 #include "masterlabpro_stabilizer.h"
+#include "masterlabpro_bass_architect.h"
 #include <memory>
 #include <vector>
 #include <iostream>
@@ -451,4 +452,48 @@ int main(int argc,char** argv){
  if(!tiles->isVisible())return 120;
  editor.reset();stabilizer->releaseResources();
  std::cout<<"PASS Stabilizer editor, host automation, neutral reset and render\n";
+
+ auto bass=create();bass->prepareToPlay(48000,256);
+ state.modules[0].typeHi=MLP_BASS_ARCHITECT_TYPE_HI;
+ state.modules[0].typeLo=MLP_BASS_ARCHITECT_TYPE_LO;
+ state.modules[0].parameters={{1,0.},{8,100.}};
+ if(!ml::RackStateCodec::encode(state,bytes))return 130;
+ bass->setStateInformation(bytes.data(),int(bytes.size()));
+ editor.reset(bass->createEditor());tiles=find<ml::RackTiles>(*editor);
+ if(!tiles)return 131;
+ tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ auto* bassPanel=named(*editor,"Bass Architect Panel");
+ if(!bassPanel)return 132;
+ auto* sub=dynamic_cast<juce::Slider*>(named(*bassPanel,"Sub Bass"));
+ if(!sub||sub->getSliderStyle()!=juce::Slider::LinearHorizontal||std::abs(sub->getValue()-.5)>.001)return 133;
+ juce::AudioBuffer<float> bassAudio(2,256);juce::MidiBuffer bassMidi;
+ double neutralPower=0.,boostedPower=0.;
+ for(int block=0;block<192;++block){
+  if(block==96)sub->setValue(5./6.,juce::sendNotificationSync);
+  for(int i=0;i<256;++i){
+   const float value=.22f*float(std::sin(2.*std::numbers::pi*60.*double(block*256+i)/48000.));
+   bassAudio.setSample(0,i,value);bassAudio.setSample(1,i,value);
+  }
+  bass->processBlock(bassAudio,bassMidi);
+  if(block%8==7){juce::Thread::sleep(4);juce::Timer::callPendingTimersSynchronously();}
+  if((block>=64&&block<96)||block>=160){
+   auto& measuredPower=block<96?neutralPower:boostedPower;
+   for(int i=0;i<256;++i){
+    const double value=bassAudio.getSample(0,i);
+    measuredPower+=value*value;
+   }
+  }
+ }
+ if(!(neutralPower>0.&&boostedPower>1.8*neutralPower))return 134;
+ for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
+ auto* bassVisual=named(*bassPanel,"Bass Architect Visualizer");
+ if(!bassVisual||bassVisual->getComponentID()!="bass-visualizer-live")return 135;
+ editor->setSize(1586,992);
+ if(!saveSnapshot(*editor,"bass-architect-rack.png"))return 136;
+ editor->setSize(800,500);
+ if(!bassPanel->getLocalBounds().contains(sub->getBounds())||sub->getHeight()<8||
+    !saveSnapshot(*editor,"bass-architect-compact.png"))return 137;
+ editor.reset();bass->releaseResources();
+ std::cout<<"PASS Bass Architect rack, live analyzer and Sub Bass control: "
+          <<10.*std::log10(boostedPower/neutralPower)<<" dB RMS at 60 Hz\n";
 }

@@ -1,0 +1,6 @@
+#pragma once
+#include "masterlabpro_module_abi.h"
+
+#define MLP_BASS_ARCHITECT_TYPE_HI UINT64_C(0x4d4c504241535331)
+#define MLP_BASS_ARCHITECT_TYPE_LO UINT64_C(0x42c810355d934a8f)
+#define MLP_BASS_ARCHITECT_PARAMETER_COUNT 9u
