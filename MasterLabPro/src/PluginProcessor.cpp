@@ -711,19 +711,31 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
  };
  class StereoPanel final:public juce::Component,private juce::Timer {
  public:
-  StereoPanel(PluginProcessor& processor,uint64_t id,PluginProcessor::EditorModuleInfo descriptor,std::function<void()> remove)
-   :p(processor),instance(id),info(std::move(descriptor)),
+  StereoPanel(PluginProcessor& processor,uint64_t id,PluginProcessor::EditorModuleInfo descriptor,
+              std::function<void()> remove,std::function<void(bool)> focus)
+   :p(processor),instance(id),info(std::move(descriptor)),onFocus(std::move(focus)),
     bypassAttachment(*info.parameters[13].parameter,[this](float value){
      bypass.setToggleState(value>.5f,juce::dontSendNotification);
      bypass.setButtonText(value>.5f?"BYPASSED":"ACTIVE");
      bypass.setIndicator(value>.5f?juce::Colours::red:juce::Colours::limegreen);
     }){
    setName("Stereo Architect Panel");
+   setOpaque(true);
    scopeBand.setButtonText("FULL");scopeBand.setClickingTogglesState(true);scopeBand.onClick=[this]{scopeBand.setButtonText(scopeBand.getToggleState()?"BAND":"FULL");repaint();};addAndMakeVisible(scopeBand);
-   p.setStereoScope(instance);
    addAndMakeVisible(bypass);addAndMakeVisible(removeButton);addAndMakeVisible(modeButton);addAndMakeVisible(stereoizeButton);addAndMakeVisible(monoCompatibilityButton);
    modeButton.setName("Stereo Mode");stereoizeButton.setName("Stereoize Enable");monoCompatibilityButton.setName("Mono Compatibility");
-   modeButton.loadSkins(p.dataRoot().getChildFile("assets"));
+   focusButton.setName("Stereo Architect Module Focus");
+   focusButton.setTooltip("Open Stereo Architect across the full plug-in window.");
+   focusButton.onClick=[this]{
+    focused=!focused;
+    focusButton.setButtonText(focused?"EXIT FOCUS":"FOCUS");
+    focusButton.setIndicator(juce::Colour(focused?0xffe3ad60:0xff58bde8));
+    if(onFocus)onFocus(focused);
+   };
+   focusButton.setIndicator(juce::Colour(0xff58bde8));
+   addAndMakeVisible(focusButton);
+   for(auto* button:{&scopeBand,&monoCompatibilityButton,&stereoizeButton,&modeButton,&bypass,&focusButton,&removeButton})
+    button->loadSkins(p.dataRoot().getChildFile("assets"));
    if(info.parameters.size()>14){
     modeAttachment=std::make_unique<juce::ParameterAttachment>(*info.parameters[14].parameter,[this](float){
      static constexpr const char* labels[]{"NATURAL","WIDE","ULTRA"};
@@ -759,7 +771,6 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    }else monoCompatibilityButton.setVisible(false);
    removeButton.onClick=std::move(remove);
    bypass.onClick=[this]{bypassAttachment.setValueAsCompleteGesture(info.parameters[13].parameter->get()<.5f?1.f:0.f);};
-   bypass.loadSkins(p.dataRoot().getChildFile("assets"));removeButton.loadSkins(p.dataRoot().getChildFile("assets"));
    for(size_t i=0;i<7;++i){
     const auto v=info.parameters[i];
     auto control=std::make_unique<RotaryParameterControl>(*v.parameter,v.neutral,juce::ImageFileFormat::loadFrom(p.dataRoot().getChildFile("assets/knob_cap.png")),juce::ImageFileFormat::loadFrom(p.dataRoot().getChildFile("assets/knob_pointer.png")),bandAccent(int(i)),stereoBands[i],[](float n){return juce::String(n*200.f,0)+"%";});
@@ -775,21 +786,37 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   ~StereoPanel()override{stopTimer();finishGesture();p.setStereoScope(0);}
   void resized()override{
    auto area=getLocalBounds().reduced(4);
+   area.removeFromTop(22);
    auto header=area.removeFromTop(30);
-   removeButton.setBounds(header.removeFromRight(104));
-   bypass.setBounds(header.removeFromRight(104).reduced(3,0));
-   if(modeButton.isVisible())modeButton.setBounds(header.removeFromRight(104).reduced(3,0));
-   if(stereoizeButton.isVisible())stereoizeButton.setBounds(header.removeFromRight(124).reduced(3,0));
-   if(monoCompatibilityButton.isVisible())monoCompatibilityButton.setBounds(header.removeFromRight(120).reduced(3,0));
-   scopeBand.setBounds(header.removeFromRight(92).reduced(3,0));
+   header.setWidth(std::min(header.getWidth(),750));
+   constexpr int fullWidth=750;
+   const auto place=[&header](juce::Button& button,int start,int end){
+    const int left=header.getX()+start*header.getWidth()/fullWidth;
+    const int right=header.getX()+end*header.getWidth()/fullWidth;
+    button.setBounds(juce::Rectangle<int>(left,header.getY(),right-left,header.getHeight()).reduced(2,1));
+   };
+   place(scopeBand,0,85);
+   place(monoCompatibilityButton,85,200);
+   place(stereoizeButton,200,335);
+   place(modeButton,335,430);
+   place(bypass,430,535);
+   place(focusButton,535,650);
+   place(removeButton,650,750);
    area.removeFromBottom(29);
    auto controls=area.removeFromBottom(std::min(115,area.getHeight()/2));
    for(size_t i=0;i<widthKnobs.size();++i){const int left=controls.getX()+controls.getWidth()*int(i)/int(widthKnobs.size()),right=controls.getX()+controls.getWidth()*int(i+1)/int(widthKnobs.size());widthKnobs[i]->setBounds(left,controls.getY(),right-left,controls.getHeight());}
    auto plots=area.reduced(7,4);scopeArea=plots.removeFromRight(plots.getWidth()/3).reduced(4,0).toFloat();plot=plots.reduced(0,0).toFloat();
   }
   void paint(juce::Graphics& g)override {
+   g.fillAll(juce::Colour(0xff0d151c));
+   g.setColour(juce::Colour(0xff354755));
+   g.drawRect(getLocalBounds());
+   auto heading=getLocalBounds().reduced(8,4).removeFromTop(22);
+   auto name=heading.removeFromLeft(155);
    g.setColour(juce::Colours::whitesmoke);g.setFont(12.f);
-   g.drawFittedText("STEREO WIDTH / drag dividers or band handles",getLocalBounds().removeFromTop(27).reduced(8,0).withTrimmedRight(310),juce::Justification::centredLeft,1);
+   g.drawFittedText("STEREO ARCHITECT",name,juce::Justification::centredLeft,1);
+   g.setColour(juce::Colour(0xffaeb9c1));
+   g.drawFittedText("Drag dividers or band handles",heading,juce::Justification::centredLeft,1);
    displayFrame(g,plot);
    drawScope(g);
    const auto cutoffs=splits();
@@ -797,6 +824,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    if(graph.isEmpty())return;
    const auto mode=info.parameters.size()>14?int(std::lround(physical(info.parameters[14]))):0;
    const float maximumWidth=mode==0?200.f:mode==1?300.f:400.f;
+   int lastDividerLabelRight=0;
    for(size_t band=0;band<7;++band){
     const float start=band==0?20:cutoffs[band-1],end=band==6?20000:cutoffs[band];
     const auto x1=xAt(graph,start),x2=xAt(graph,end);
@@ -812,7 +840,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     g.drawFittedText(juce::String(stereoBands[band])+(info.parameters.size()>=22?(enabled?"  ON":"  OFF"):""),label.reduced(2,0),juce::Justification::centred,1,.65f);
     if(band==6)continue;
     g.setColour(juce::Colours::white.withAlpha(.5f));g.drawVerticalLine(int(x2),graph.getY(),graph.getBottom());
-    g.drawFittedText(juce::String(cutoffs[band],0)+" Hz",juce::Rectangle<int>(int(x2)-33,int(graph.getY())-17,66,16),juce::Justification::centred,1,.75f);
+    const auto dividerLabel=juce::String(cutoffs[band],0)+" Hz";
+    const int dividerLabelWidth=juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(),dividerLabel)+2;
+    const auto dividerLabelBounds=juce::Rectangle<int>(int(x2)-dividerLabelWidth/2,int(graph.getY())-17,dividerLabelWidth,16);
+    if(dividerLabelBounds.getX()>lastDividerLabelRight){
+     g.drawFittedText(dividerLabel,dividerLabelBounds,juce::Justification::centred,1,.75f);
+     lastDividerLabelRight=dividerLabelBounds.getRight()+2;
+    }
    }
    for(int level=0;level<=int(maximumWidth);level+=100){
     const float y=graph.getBottom()-graph.getHeight()*float(level)/maximumWidth;
@@ -937,11 +971,13 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    repaint();
   }
   PluginProcessor& p;uint64_t instance;PluginProcessor::EditorModuleInfo info;
-  StudioButton bypass,removeButton{"REMOVE"},modeButton{"NATURAL"},stereoizeButton{"STEREOIZE OFF"},monoCompatibilityButton{"MONO OFF"};juce::ParameterAttachment bypassAttachment;
+  std::function<void(bool)> onFocus;
+  StudioButton bypass,removeButton{"REMOVE"},modeButton{"NATURAL"},stereoizeButton{"STEREOIZE OFF"},monoCompatibilityButton{"MONO OFF"},focusButton{"FOCUS"};
+  juce::ParameterAttachment bypassAttachment;
   std::unique_ptr<juce::ParameterAttachment> modeAttachment,stereoizeAttachment,monoCompatibilityAttachment;
   std::vector<std::unique_ptr<RotaryParameterControl>> widthKnobs;
   StudioButton scopeBand;AnalysisFrame scopeIncoming{};std::array<AnalysisFrame,20> scopeTrail{};std::array<double,20> scopeTimes{};size_t scopeWrite=0,scopeCount=0;
-  juce::Rectangle<float> plot,scopeArea;std::optional<size_t> dragIndex;size_t selectedBand=0;
+  juce::Rectangle<float> plot,scopeArea;std::optional<size_t> dragIndex;size_t selectedBand=0;bool focused=false;
  };
  class Panel final:public juce::Component{
   struct FaderLook final:juce::LookAndFeel_V4{
@@ -1375,31 +1411,43 @@ private:
  }
  void refresh(){order=p.editorOrder();rack.refreshRack();}
  void sourceChanged(){history.clear();spectralDisplay.clear();rack.setSpectrum({},20000);rack.setHeatmaps({},{},{});p.analysisSource(selected,scope.getToggleState(),delta.getToggleState());}
+ void updateRackHeaderVisibility(){
+  const bool visible=!rack.isModuleFocus();
+  for(auto* control:{&compareA,&compareB,&rackBypass,&preset})control->setVisible(visible);
+  scope.setVisible(visible&&!stabilizerPanel);
+  delta.setVisible(visible&&!stabilizerPanel);
+ }
+ void setModuleFocus(bool focus){rack.setModuleFocus(focus);updateRackHeaderVisibility();}
  void select(uint64_t id){
-  compressorPanel=nullptr;spectralPanel=nullptr;dynamicEqPanel=nullptr;stabilizerPanel=nullptr;scope.setVisible(true);delta.setVisible(true);
+  compressorPanel=nullptr;spectralPanel=nullptr;dynamicEqPanel=nullptr;stabilizerPanel=nullptr;
   selected=id;rack.setSelection(id);rack.setBandFromController(7);rack.setBandSelectionEnabled(false);auto info=p.editorModule(id);
-  if(!info){scope.setToggleState(false,juce::dontSendNotification);scope.setButtonText("GLOBAL");scope.setIndicator(juce::Colour(0xff58bde8));rack.setModuleEditor(nullptr);sourceChanged();return;}
+  if(!info){scope.setToggleState(false,juce::dontSendNotification);scope.setButtonText("GLOBAL");scope.setIndicator(juce::Colour(0xff58bde8));rack.setModuleEditor(nullptr);updateRackHeaderVisibility();sourceChanged();return;}
   juce::Component::SafePointer<PluginRackEditor> safe(this);
   auto remove=[safe,id]{juce::MessageManager::callAsync([safe,id]{if(safe!=nullptr&&safe->p.removeModule(id)){safe->select(0);safe->refresh();}});};
   if(info->compressor){
    scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
    auto panel=std::make_unique<CompressorPanel>(p,id,std::move(*info),cap,pointer,std::move(remove),
     delta.getToggleState(),
-    [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);},
+    [safe](bool focus){if(safe!=nullptr)safe->setModuleFocus(focus);},
     [safe](bool enabled){if(safe==nullptr)return;safe->delta.setToggleState(enabled,juce::dontSendNotification);safe->sourceChanged();});
    compressorPanel=panel.get();rack.setModuleEditor(std::move(panel),true);compressorPanel->setFocused(true);
   }
-  else if(info->stereo)rack.setModuleEditor(std::make_unique<StereoPanel>(p,id,std::move(*info),std::move(remove)),true);
+  else if(info->stereo){
+   auto panel=std::make_unique<StereoPanel>(p,id,std::move(*info),std::move(remove),
+    [safe](bool focus){if(safe!=nullptr)safe->setModuleFocus(focus);});
+   rack.setModuleEditor(std::move(panel),true,RackEditor::ModuleLayout::analyzerOverSpectrum);
+   p.setStereoScope(id);
+  }
   else if(info->spectralEq){
    scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
    auto panel=std::make_unique<SpectralEqPanel>(p,std::move(*info),cap,pointer,std::move(remove),
-    [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);});
+    [safe](bool focus){if(safe!=nullptr)safe->setModuleFocus(focus);});
    spectralPanel=panel.get();rack.setModuleEditor(std::move(panel),true);spectralPanel->setFocused(true);
   }
   else if(info->dynamicEq){
    scope.setToggleState(true,juce::dontSendNotification);scope.setButtonText("MODULE");scope.setIndicator(juce::Colour(0xffe3ad60));
    auto panel=std::make_unique<DynamicEqPanel>(p,id,std::move(*info),cap,pointer,std::move(remove),
-    [safe](bool focus){if(safe==nullptr)return;safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);});
+    [safe](bool focus){if(safe!=nullptr)safe->setModuleFocus(focus);});
    dynamicEqPanel=panel.get();rack.setModuleEditor(std::move(panel),true);dynamicEqPanel->setFocused(true);
   }
   else if(info->stabilizer||info->bass||info->transient){
@@ -1412,16 +1460,16 @@ private:
      safe->scope.setIndicator(juce::Colour(0xffe3ad60));
      safe->sourceChanged();
     }
-    safe->rack.setModuleFocus(focus);safe->scope.setVisible(!focus);safe->delta.setVisible(!focus);
+    safe->setModuleFocus(focus);
    },[safe](bool enabled){
     if(safe==nullptr)return;
     safe->delta.setToggleState(enabled,juce::dontSendNotification);
     safe->sourceChanged();
    });
-   stabilizerPanel=panel.get();stabilizerPanel->setDelta(delta.getToggleState());rack.setModuleEditor(std::move(panel),true,true);
-   scope.setVisible(false);delta.setVisible(false);
+   stabilizerPanel=panel.get();stabilizerPanel->setDelta(delta.getToggleState());rack.setModuleEditor(std::move(panel),true,RackEditor::ModuleLayout::analyzerAndBay);
   }
   else rack.setModuleEditor(std::make_unique<Panel>(*info,cap,pointer,std::move(remove)));
+  updateRackHeaderVisibility();
   sourceChanged();
  }
  void menu(int slot){select(0);auto names=p.moduleNames();juce::PopupMenu m;for(int i=0;i<names.size();++i)m.addItem(i+1,"Add "+names[i]);if(names.isEmpty())m.addItem(999,"No compatible modules installed",false,false);juce::Component::SafePointer<PluginRackEditor> safe(this);m.showMenuAsync(juce::PopupMenu::Options(),[safe,slot](int choice){if(safe!=nullptr&&choice>0&&choice<999&&safe->p.addModule(slot,size_t(choice-1))){safe->refresh();safe->select(safe->order.slots()[size_t(slot)]);}});}
@@ -1431,9 +1479,6 @@ private:
    const auto& slots=order.slots();
    select(selected&&std::find(slots.begin(),slots.end(),selected)!=slots.end()?selected:0);
   }
-  const bool headerVisible=!rack.isModuleFocus();
-  for(auto* control:{&compareA,&compareB,&rackBypass,&preset})control->setVisible(headerVisible);
-  if(stabilizerPanel){scope.setVisible(false);delta.setVisible(false);}
   ModuleRackMeters m;for(int i=0;i<7&&p.readMeters(m);++i)rack.setGlobalLevels(m.input,m.output);
   if(stabilizerPanel){
    std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};

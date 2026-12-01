@@ -1,6 +1,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "RackTiles.h"
 #include "RackState.h"
+#include "MeasurementViews.h"
 #include "RotaryParameterControl.h"
 #include "StudioControls.h"
 #include "masterlabpro_input_compressor.h"
@@ -248,6 +249,8 @@ int main(int argc,char** argv){
  tiles=find<ml::RackTiles>(*editor);
  if(!tiles)return 17;
  tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ // Replacing an already selected Stereo panel must keep the new scope tap active.
+ tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
  std::cout<<"Stereo Architect module selected\n";
  auto* stereoPanel=named(*editor,"Stereo Architect Panel");if(!stereoPanel)return 18;
  auto* modeButton=dynamic_cast<juce::Button*>(named(*stereoPanel,"Stereo Mode"));
@@ -310,6 +313,38 @@ int main(int argc,char** argv){
   stereo->processBlock(audio,midi);
   if(block%8==7){juce::Thread::sleep(35);juce::Timer::callPendingTimersSynchronously();}
  }
+ auto* rackSpectrum=find<ml::SpectrumView>(*editor);
+ auto* rackHeatmap=find<ml::HeatMapView>(*editor);
+ auto* stereoFocus=dynamic_cast<juce::Button*>(named(*stereoPanel,"Stereo Architect Module Focus"));
+ const bool hasBleed=!rackSpectrum||rackSpectrum->isVisible();
+ const bool lacksFocus=!stereoFocus||!stereoFocus->isVisible();
+ if(hasBleed||lacksFocus){
+  if(hasBleed)std::cerr<<"Rack spectrum still visible behind Stereo Architect\n";
+  if(lacksFocus)std::cerr<<"Stereo Architect Module Focus is missing\n";
+  saveSnapshot(*editor,"stereo-architect-regression-before.png");
+  return 148;
+ }
+ if(!rackHeatmap||!rackHeatmap->isVisible()||!tiles->isVisible())return 149;
+ auto* presetButton=named(*editor,"PRESETS");
+ if(!presetButton||!presetButton->isVisible())return 155;
+ const auto rackBounds=stereoPanel->getBounds();
+ click(*stereoFocus);
+ if(tiles->isVisible()||rackHeatmap->isVisible()||rackSpectrum->isVisible()||
+    stereoPanel->getWidth()<=rackBounds.getWidth()||!stereoFocus->isVisible())return 150;
+ if(presetButton->isVisible()){std::cerr<<"Rack header overlaps Stereo Architect Focus\n";return 156;}
+ if(!saveSnapshot(*editor,"stereo-architect-module-focus.png"))return 151;
+ click(*stereoFocus);
+ if(!tiles->isVisible()||!rackHeatmap->isVisible()||rackSpectrum->isVisible()||
+    stereoPanel->getBounds()!=rackBounds||!presetButton->isVisible())return 152;
+ const auto originalSize=editor->getLocalBounds();
+ editor->setSize(800,500);
+ for(auto* control:{modeButton,stereoizeButton,monoCompatibilityButton,stereoFocus}){
+  const auto bounds=control->getBounds();
+  if(bounds.getWidth()<60||!stereoPanel->getLocalBounds().contains(bounds)||
+     stereoPanel->getComponentAt(bounds.getCentre())!=control)return 153;
+ }
+ if(!saveSnapshot(*editor,"stereo-architect-compact.png"))return 154;
+ editor->setSize(originalSize.getWidth(),originalSize.getHeight());
  for(int scale:{100,150,200}){
   const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds(),true,float(scale)/100);
   auto file=juce::File::getCurrentWorkingDirectory().getChildFile("stereo-architect-"+juce::String(scale)+".png");

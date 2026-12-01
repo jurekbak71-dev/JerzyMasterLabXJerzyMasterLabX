@@ -9,6 +9,7 @@ namespace ml {
 // No DSP mutation, fabricated telemetry, or module instances created here.
 class RackEditor final : public juce::Component {
 public:
+ enum class ModuleLayout { standard, analyzerOverSpectrum, analyzerAndBay };
  struct Callbacks {
   std::function<void(int,int)> move;
   std::function<void(RackOrder::Id,int)> select;
@@ -62,12 +63,12 @@ public:
  void setAnalysisMode(juce::String mode){analysisMode=std::move(mode);repaint();}
  void setFooter(juce::String text){footer=std::move(text);repaint();}
  // Editor ownership is transferred; host binds real parameters before calling.
- void setModuleEditor(std::unique_ptr<juce::Component> next,bool ownsBandArea=false,bool ownsAnalyzer=false){
+ void setModuleEditor(std::unique_ptr<juce::Component> next,bool ownsBandArea=false,ModuleLayout layout=ModuleLayout::standard){
   setModuleFocus(false);
   if(module)removeChildComponent(module.get());
   module=std::move(next);
   moduleOwnsBandArea=module&&ownsBandArea;
-  moduleOwnsAnalyzer=module&&ownsAnalyzer;
+  moduleLayout=module?layout:ModuleLayout::standard;
   bands.setVisible(false);
   if(module)addAndMakeVisible(*module);
   resized();
@@ -79,7 +80,7 @@ public:
    a.removeFromTop(signalRail?25:27);
    return a.reduced(2,1);
   };
-  spectrum.setVisible(!signalRail||!moduleOwnsAnalyzer);
+  spectrum.setVisible(!signalRail||moduleLayout==ModuleLayout::standard);
   spectrum.setBounds(interior(1));heatmap.setBounds(interior(2));
   if(signalRail){input.setBounds(scaled(signalRailMeterWells[0]));output.setBounds(scaled(signalRailMeterWells[1]));}
   else{input.setBounds(interior(3));output.setBounds(interior(4));}
@@ -87,7 +88,7 @@ public:
   if(signalRail)slots.removeFromBottom(slots.getHeight()*6/100);
   tiles.setBounds(slots);bands.setBounds({});
   if(module){
-   if(signalRail&&moduleOwnsAnalyzer)module->setBounds(box(1).getUnion(box(6)));
+   if(signalRail&&moduleLayout==ModuleLayout::analyzerAndBay)module->setBounds(box(1).getUnion(box(6)));
    else if(signalRail)module->setBounds(box(1).getUnion(box(6)).withBottom(box(1).getBottom()).reduced(8,3));
    else module->setBounds(interior(6));
   }
@@ -178,6 +179,7 @@ private:
  Callbacks callbacks;RackTiles tiles;FrequencyBandSelector bands;SpectrumView spectrum;HeatMapView heatmap;StereoLevelMeter input,output;
  juce::Image panelSkin;juce::String analysisMode,footer{"DEVELOPMENT / GAIN TEST RACK"};RackOrder::Id selected=0;std::unique_ptr<juce::Component> module;
  std::array<juce::Image,8> option02Frames;
- bool moduleOwnsBandArea=false,moduleFocus=false,signalRail=false,moduleOwnsAnalyzer=false;
+ bool moduleOwnsBandArea=false,moduleFocus=false,signalRail=false;
+ ModuleLayout moduleLayout=ModuleLayout::standard;
 };
 }
