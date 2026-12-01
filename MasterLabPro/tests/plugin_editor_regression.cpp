@@ -9,6 +9,7 @@
 #include "masterlabpro_dynamic_eq.h"
 #include "masterlabpro_stabilizer.h"
 #include "masterlabpro_bass_architect.h"
+#include "masterlabpro_transient_processor.h"
 #include <memory>
 #include <vector>
 #include <iostream>
@@ -496,4 +497,50 @@ int main(int argc,char** argv){
  editor.reset();bass->releaseResources();
  std::cout<<"PASS Bass Architect rack, live analyzer and Sub Bass control: "
           <<10.*std::log10(boostedPower/neutralPower)<<" dB RMS at 60 Hz\n";
+
+ auto transient=create();transient->prepareToPlay(48000,256);
+ state.modules[0].typeHi=MLP_TRANSIENT_PROCESSOR_TYPE_HI;
+ state.modules[0].typeLo=MLP_TRANSIENT_PROCESSOR_TYPE_LO;
+ state.modules[0].parameters={{3,0.},{8,100.}};
+ if(!ml::RackStateCodec::encode(state,bytes))return 140;
+ transient->setStateInformation(bytes.data(),int(bytes.size()));
+ editor.reset(transient->createEditor());tiles=find<ml::RackTiles>(*editor);
+ if(!tiles)return 141;
+ tile=tiles->getChildComponent(0);tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier));
+ auto* transientPanel=named(*editor,"Transient Processor Panel");
+ if(!transientPanel)return 142;
+ auto* attackControl=dynamic_cast<juce::Slider*>(named(*transientPanel,"Mid Attack"));
+ if(!attackControl||attackControl->getSliderStyle()!=juce::Slider::LinearHorizontal||
+    std::abs(attackControl->getValue()-.5)>.001)return 143;
+ juce::AudioBuffer<float> transientAudio(2,256);juce::MidiBuffer transientMidi;
+ double dryAttackPower=0.,wetAttackPower=0.;
+ for(int block=0;block<192;++block){
+  if(block==96)attackControl->setValue(1.,juce::sendNotificationSync);
+  for(int i=0;i<256;++i){
+   const auto at=(block*256+i)%4096;
+   const float gain=at<480?.22f:at<2100?.12f*float(std::exp(-double(at-480)/840.)):0.f;
+   const float value=gain*float(std::sin(2.*std::numbers::pi*1000.*at/48000.));
+   transientAudio.setSample(0,i,value);transientAudio.setSample(1,i,value);
+  }
+  transient->processBlock(transientAudio,transientMidi);
+  if(block%8==7){juce::Thread::sleep(4);juce::Timer::callPendingTimersSynchronously();}
+  if((block>=64&&block<96)||block>=160){
+   auto& measuredPower=block<96?dryAttackPower:wetAttackPower;
+   for(int i=0;i<256;++i)if((block*256+i)%4096<480){
+    const double value=transientAudio.getSample(0,i);measuredPower+=value*value;
+   }
+  }
+ }
+ if(!(dryAttackPower>0.&&wetAttackPower>1.3*dryAttackPower))return 144;
+ for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
+ auto* transientVisual=named(*transientPanel,"Transient Visualizer");
+ if(!transientVisual||transientVisual->getComponentID()!="transient-visualizer-live")return 145;
+ editor->setSize(1586,992);
+ if(!saveSnapshot(*editor,"transient-processor-rack.png"))return 146;
+ editor->setSize(800,500);
+ if(!transientPanel->getLocalBounds().contains(attackControl->getBounds())||attackControl->getHeight()<8||
+    !saveSnapshot(*editor,"transient-processor-compact.png"))return 147;
+ editor.reset();transient->releaseResources();
+ std::cout<<"PASS Transient Processor envelope and Mid Attack control: "
+          <<10.*std::log10(wetAttackPower/dryAttackPower)<<" dB onset RMS\n";
 }
