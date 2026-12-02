@@ -599,6 +599,21 @@ int main(int argc,char** argv){
  auto* autoGain=dynamic_cast<juce::Button*>(named(*exciterPanel,"Auto Gain"));
  if(!mid||!exciterDrive||!exciterBus||!voice||!autoGain||exciterBus->getValue()<.50||
     voice->getNumItems()!=5||!autoGain->getToggleState())return 160;
+ const auto powerPoint=juce::Point<float>(float(tile->getWidth()-10),float(tile->getHeight())*.5f);
+ tile->mouseDown(mouse(*tile,juce::ModifierKeys::leftButtonModifier,powerPoint));
+ juce::Thread::sleep(60);juce::Timer::callPendingTimersSynchronously();
+ auto* effectiveBypass=dynamic_cast<juce::Button*>(named(*exciterPanel,"ON"));
+ if(!effectiveBypass||effectiveBypass->getButtonText()!="OFF"){
+  std::cerr<<"Sound Exciter still indicates ON after rack slot bypass\n";return 180;
+ }
+ click(*effectiveBypass);
+ if(effectiveBypass->getButtonText()!="ON")return 181;
+ auto* rackPower=dynamic_cast<juce::Button*>(named(*editor,"RACK ON"));
+ if(!rackPower)return 182;
+ click(*rackPower);
+ if(effectiveBypass->getButtonText()!="RACK OFF"||effectiveBypass->isEnabled())return 183;
+ click(*rackPower);
+ if(effectiveBypass->getButtonText()!="ON"||!effectiveBypass->isEnabled())return 184;
  voice->setSelectedId(3,juce::sendNotificationSync);
  if(std::abs(exciter->getParameters().getUnchecked(9)->getValue()-.5f)>.001f)return 161;
  voice->setSelectedId(1,juce::sendNotificationSync);
@@ -676,7 +691,7 @@ int main(int argc,char** argv){
    if(block>=192)limitedPeak=std::max(limitedPeak,std::abs(sample));
   }
  }
- if(!(dryMaxPower>0.&&drivenMaxPower>45.*dryMaxPower&&limitedPeak>.71f&&limitedPeak<=.8913f&&maximizer->getLatencySamples()==378)){
+ if(!(dryMaxPower>0.&&drivenMaxPower>45.*dryMaxPower&&limitedPeak>.71f&&limitedPeak<=.8913f&&maximizer->getLatencySamples()==570)){
   std::cerr<<"Final Maximizer power "<<dryMaxPower<<" -> "<<drivenMaxPower<<", peak "<<limitedPeak<<", PDC "<<maximizer->getLatencySamples()<<'\n';
   return 170;
  }
@@ -707,6 +722,28 @@ int main(int argc,char** argv){
  for(auto* slider:{ceiling,upwardControl,emphasisControl})
   if(!maximizerPanel->getLocalBounds().contains(slider->getBounds())||slider->getHeight()<8)return 173;
  if(!saveSnapshot(*editor,"final-maximizer-compact.png"))return 179;
+ auto* advanced=named(*maximizerPanel,"Maximizer Advanced");
+ auto* lookahead=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Lookahead"));
+ auto* tpMode=dynamic_cast<juce::ComboBox*>(named(*maximizerPanel,"TP Detection"));
+ auto* maximizerCharacter=dynamic_cast<juce::ComboBox*>(named(*maximizerPanel,"Character"));
+ auto* target=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Target LUFS"));
+ auto* assist=dynamic_cast<juce::Button*>(named(*maximizerPanel,"Loudness Assist"));
+ if(!advanced||!lookahead||!tpMode||!maximizerCharacter||!target||!assist||lookahead->isVisible())return 185;
+ click(*advanced);
+ if(drive->isVisible()||!lookahead->isVisible()||!tpMode->isVisible()||!maximizerCharacter->isVisible()||!assist->isVisible())return 186;
+ lookahead->setValue(1.,juce::sendNotificationSync);
+ tpMode->setSelectedId(4,juce::sendNotificationSync);
+ maximizerCharacter->setSelectedId(2,juce::sendNotificationSync);
+ target->setValue(.5,juce::sendNotificationSync);
+ click(*assist);
+ const auto& maxParams=maximizer->getParameters();
+ if(maxParams[12]->getValue()<.99f||maxParams[13]->getValue()<.99f||
+    std::abs(maxParams[14]->getValue()-.5f)>.001f||std::abs(maxParams[16]->getValue()-.5f)>.001f||
+    maxParams[17]->getValue()<.99f||maximizer->getLatencySamples()!=570)return 187;
+ if(!saveSnapshot(*editor,"final-maximizer-advanced-compact.png"))return 188;
+ editor->setSize(1586,992);
+ if(!saveSnapshot(*editor,"final-maximizer-advanced.png"))return 189;
+ click(*advanced);
  auto* maxFocus=named(*maximizerPanel,"MODULE FOCUS");
  if(!maxFocus)return 174;
  click(*maxFocus);

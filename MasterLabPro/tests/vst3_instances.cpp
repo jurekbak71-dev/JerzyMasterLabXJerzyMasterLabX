@@ -2,6 +2,8 @@
 #include "RackState.h"
 #include "../sdk/masterlabpro_input_compressor.h"
 #include "../sdk/StereoArchitectSettings.h"
+#include "../sdk/masterlabpro_sound_exciter.h"
+#include "../sdk/masterlabpro_final_maximizer.h"
 #include <numbers>
 #include <string_view>
 #include <array>
@@ -13,7 +15,8 @@ int main(int argc,char** argv){
  if(argc<2||argc>3)return 1;
  const bool compressor=argc==3&&std::string_view(argv[2])=="compressor";
  const bool stereo=argc==3&&std::string_view(argv[2])=="stereo";
- if(argc==3&&!compressor&&!stereo)return 1;
+ const bool dynamics=argc==3&&std::string_view(argv[2])=="dynamics";
+ if(argc==3&&!compressor&&!stereo&&!dynamics)return 1;
  juce::ScopedJuceInitialiser_GUI gui;
  juce::AudioPluginFormatManager manager;
  auto* format=new juce::VST3PluginFormat();manager.addFormat(format);
@@ -31,6 +34,18 @@ int main(int argc,char** argv){
   ml::RackState state;ml::SavedModule module;module.instance=1;module.typeHi=0x4d4c505445434800ull;module.typeLo=0x6761696e00000002ull;module.version=1;module.slot=0;module.lane=0;module.parameters.push_back({1,double(i)});
   if(compressor){module.typeHi=MLP_INPUT_COMPRESSOR_HI;module.typeLo=MLP_INPUT_COMPRESSOR_LO;}
   if(stereo){module.typeHi=ml::stereoTypeHi;module.typeLo=ml::stereoTypeLo;module.parameters.clear();for(uint32_t id=1;id<=7;++id)module.parameters.push_back({id,100});}
+  if(dynamics){
+   module.parameters.clear();
+   module.bypass=i>=2&&i<4;
+   if(i%2==0){
+    module.typeHi=MLP_SOUND_EXCITER_TYPE_HI;module.typeLo=MLP_SOUND_EXCITER_TYPE_LO;
+    module.parameters={{1,0.},{2,0.},{3,0.},{4,75.},{5,18.},{7,35.}};
+   }else{
+    module.typeHi=MLP_FINAL_MAXIMIZER_TYPE_HI;module.typeLo=MLP_FINAL_MAXIMIZER_TYPE_LO;
+    // Nonzero automation lane for the output processor.
+    module.lane=6;module.slot=9;
+   }
+  }
   state.modules.push_back(module);std::vector<uint8_t> bytes;if(!ml::RackStateCodec::encode(state,bytes))return 4;
   juce::XmlElement envelope("VST3PluginState");
   envelope.createNewChildElement("IComponent")->addTextElement(juce::MemoryBlock(bytes.data(),bytes.size()).toBase64Encoding());
@@ -38,6 +53,68 @@ int main(int argc,char** argv){
   plugins[size_t(i)]->setStateInformation(wrapped.getData(),int(wrapped.getSize()));
  }
  juce::AudioBuffer<float> audio(2,frames);juce::MidiBuffer midi;
+ if(dynamics){
+  const auto measure=[&](juce::AudioPluginInstance& plugin,float amount,bool pulse){
+   double energy=0.,harmonicSin=0.,harmonicCos=0.;
+   for(int block=0;block<144;++block){
+    for(int n=0;n<frames;++n){
+     const int t=block*frames+n;
+     const float level=!pulse||t%3072<480?amount:amount*.2f;
+     const float sample=level*float(std::sin(2.*std::numbers::pi*t/48.));
+     audio.setSample(0,n,sample);audio.setSample(1,n,sample);
+    }
+    plugin.processBlock(audio,midi);
+    if(block%12==11)juce::Timer::callPendingTimersSynchronously();
+    if(block>=120)for(int n=0;n<frames;++n){
+     const int t=block*frames+n;
+     const auto value=double(audio.getSample(0,n));
+     if(!pulse||(t%3072>=570&&t%3072<790))energy+=value*value;
+     const auto phase=2.*std::numbers::pi*t/24.;
+     harmonicSin+=value*std::sin(phase);harmonicCos+=value*std::cos(phase);
+    }
+   }
+   return std::array{energy,std::hypot(harmonicSin,harmonicCos)*2./(24*frames)};
+  };
+  constexpr int maximizerLane=6*64;
+  for(int i=0;i<4;++i){
+   auto& plug=*plugins[size_t(i)];
+   const auto& params=plug.getParameters();
+   if(params.size()<maximizerLane+12)return 11;
+   if(i%2==0){
+    params[3]->setValueNotifyingHost(0.f);
+    const auto quiet=measure(plug,.25f,false);
+    params[3]->setValueNotifyingHost(.85f);
+    const auto colored=measure(plug,.25f,false);
+    std::cout<<"Exciter slot bypass "<<(i==2)<<": H2 "<<quiet[1]<<" -> "<<colored[1]<<'\n';
+    if(i==0?!(quiet[1]<.0001&&colored[1]>.002):colored[1]>.0001)return 12;
+    if(i==2){
+     params[11]->setValueNotifyingHost(0.f);
+     if(measure(plug,.25f,false)[1]<.002){
+      std::cerr<<"Restored slot bypass could not be released from the Exciter power control\n";return 14;
+     }
+    }
+   }else{
+    const auto dry=measure(plug,.08f,false);
+    params[maximizerLane+10]->setValueNotifyingHost(1.f);
+    const auto up=measure(plug,.08f,false);
+    params[maximizerLane+10]->setValueNotifyingHost(0.f);
+    const auto soft=measure(plug,.12f,true);
+    params[maximizerLane+11]->setValueNotifyingHost(1.f);
+    const auto sharp=measure(plug,.12f,true);
+    std::cout<<"Maximizer slot bypass "<<(i==3)<<": Upward "<<10.*std::log10(up[0]/dry[0])
+             <<" dB, Emphasis "<<10.*std::log10(sharp[0]/soft[0])<<" dB\n";
+    if(i==1?!(up[0]>2.*dry[0]&&sharp[0]>1.20*soft[0]):
+             (std::abs(up[0]/dry[0]-1.)>1.e-3||std::abs(sharp[0]/soft[0]-1.)>1.e-3))return 13;
+    if(i==3){
+     params[maximizerLane+9]->setValueNotifyingHost(0.f);
+     params[maximizerLane+10]->setValueNotifyingHost(1.f);
+     if(measure(plug,.08f,false)[0]<2.*dry[0])return 15;
+    }
+   }
+  }
+  for(auto& plugin:plugins)plugin->releaseResources();
+  return 0;
+ }
  // The compressor ramps restored Input Gain with a 10 ms time constant.
  // Allow that ramp to settle before applying the existing 1e-4 sample tolerance.
  if(stereo){

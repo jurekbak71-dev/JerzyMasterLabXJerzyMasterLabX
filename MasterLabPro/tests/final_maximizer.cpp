@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <numbers>
@@ -125,15 +126,17 @@ int main(int argc,char** argv){
  std::cout<<"Upward "<<rmsDb(lifted,8000,16000)-rmsDb(dry,8000,16000)
           <<" dB RMS; emphasis "<<rmsDb(emphasized,3500+latency,3740+latency)-rmsDb(originalBurst,3500+latency,3740+latency)<<" dB at onset\n";
  double worst=-100.;
- for(const unsigned rate:{44100u,48000u,96000u,192000u})for(int signal=0;signal<8;++signal)for(int mode=0;mode<4;++mode){
+ for(const unsigned rate:{44100u,48000u,96000u,192000u})for(int signal=0;signal<8;++signal)
+ for(int mode=0;mode<4;++mode)for(uint32_t quality=1;quality<=3;++quality){
   const auto input=probe(rate,signal,mode);
   const Settings controls{{1,mode==0?6.:18.},{2,ceiling},{3,mode>=2?100.:0.},{4,mode>=2?100.:0.},
                           {5,mode==0?.1:3.},{6,mode==1?15.:120.},{8,mode==1?0.:100.},
-                          {11,mode==1||mode==3?12.:0.},{12,mode==1||mode==3?100.:0.}};
+                          {11,mode==1||mode==3?12.:0.},{12,mode==1||mode==3?100.:0.},
+                          {13,mode==0?.5:mode==1?10.:6.},{14,double(quality)},{15,double(mode%3)}};
   const auto result=render(input,rate,controls,127);
   if(result.empty())return finish(8);
   const double peak=20.*std::log10(measuredPeak(result));
-  if(peak>worst){worst=peak;std::cout<<"Worst "<<peak<<" dBTP at "<<rate<<" Hz, signal "<<signal<<", setting "<<mode<<'\n';}
+  if(peak>worst){worst=peak;std::cout<<"Worst "<<peak<<" dBTP at "<<rate<<" Hz, signal "<<signal<<", setting "<<mode<<", detector "<<(1u<<quality)<<"x\n";}
  }
  if(worst>ceiling+.05){std::cerr<<"Reconstructed output ceiling exceeded by "<<worst-ceiling<<" dB\n";return finish(9);}
  const auto test=probe(48000,1,1);
@@ -141,7 +144,7 @@ int main(int argc,char** argv){
  if(render(test,48000,all,256)!=render(test,48000,all,1))return finish(10);
  if(render(Audio(7200),48000,all,256)!=Audio(7200))return finish(11);
  uint32_t bytes=0,written=0;
- if(desc.parameter_count!=12||api.state_size(instance,&bytes)!=MLP_OK||bytes!=52)return finish(14);
+ if(desc.parameter_count!=18||api.state_size(instance,&bytes)!=MLP_OK||bytes!=76)return finish(14);
  std::vector<uint8_t> state(bytes);
  if(api.set_parameter(instance,5,1.7)!=MLP_OK||api.set_parameter(instance,11,7.)!=MLP_OK||
     api.set_parameter(instance,12,70.)!=MLP_OK||api.save_state(instance,state.data(),bytes,&written)!=MLP_OK||
@@ -150,5 +153,32 @@ int main(int argc,char** argv){
  if(api.get_parameter(instance,5,&value)!=MLP_OK||std::abs(value-1.7)>1.e-5||
     api.get_parameter(instance,11,&value)!=MLP_OK||value!=0.||
     api.get_parameter(instance,12,&value)!=MLP_OK||value!=0.)return finish(16);
+ if(api.load_state(instance,state.data(),52)!=MLP_OK||api.get_parameter(instance,11,&value)!=MLP_OK||
+    value!=7.||api.get_parameter(instance,13,&value)!=MLP_OK||value!=6.||
+    api.get_parameter(instance,17,&value)!=MLP_OK||value!=-14.)return finish(17);
+ auto impulse=quiet;
+ impulse[3500]=.97f;impulse[12000]=-.94f;
+ const auto shortAttack=render(impulse,48000,{{1,16.},{5,3.},{13,.5}},256);
+ if(shortAttack.empty()||latency!=570)return finish(18);
+ const auto longAttack=render(impulse,48000,{{1,16.},{5,3.},{13,10.}},256);
+ if(longAttack.empty()||longAttack==shortAttack||latency!=570)return finish(19);
+ const auto punch=render(impulse,48000,{{1,16.},{5,3.},{13,10.},{15,1.}},256);
+ const auto aggressive=render(impulse,48000,{{1,16.},{5,3.},{13,10.},{15,2.}},256);
+ if(punch.empty()||aggressive.empty()||longAttack==punch||punch==aggressive||longAttack==aggressive)return finish(20);
+ const auto nearNyquist=probe(48000,5,0);
+ const auto samplePeak=render(nearNyquist,48000,{{1,12.},{14,0.}},256);
+ if(samplePeak.empty()||lib.dynamics()(instance,3)!=1||
+    std::any_of(samplePeak.begin(),samplePeak.end(),[](float x){return std::abs(x)>.892f;}))return finish(21);
+ const auto reconstructed=render(nearNyquist,48000,{{1,12.},{14,3.}},256);
+ if(reconstructed.empty()||reconstructed==samplePeak||lib.dynamics()(instance,3)!=8)return finish(22);
+ Audio programme(48000*15);
+ for(size_t i=0;i<programme.size();++i)programme[i]=float(.13*std::sin(2.*pi*1000.*double(i)/48000.));
+ const auto reference=render(programme,48000,{},256);
+ const float beforeLUFS=std::bit_cast<float>(uint32_t(lib.dynamics()(instance,2)>>32));
+ const auto targeted=render(programme,48000,{{17,-14.},{18,1.}},256);
+ const float afterLUFS=std::bit_cast<float>(uint32_t(lib.dynamics()(instance,2)>>32));
+ std::cout<<"Fixed PDC at two lookaheads 570; LUFS-S "<<beforeLUFS<<" -> "<<afterLUFS<<'\n';
+ if(reference.empty()||targeted.empty()||std::abs(afterLUFS+14.f)>.7f||afterLUFS<beforeLUFS+2.f||
+    rmsDb(targeted,640000,720000)<rmsDb(reference,640000,720000)+2.)return finish(23);
  return finish(0);
 }

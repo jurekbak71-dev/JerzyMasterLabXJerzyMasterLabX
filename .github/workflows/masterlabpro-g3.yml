@@ -139,6 +139,12 @@ jobs:
             Write-Output "::error title=VST3 compressor instances::Exit $code. $detail"
             exit $code
           }
+      - name: Measure Exciter and Maximizer through installed VST3
+        shell: pwsh
+        run: |
+          $bundle = Join-Path $env:CommonProgramFiles 'VST3/Jerzy MasterLabPro.vst3'
+          & build-masterlabpro/Release/masterlabpro_vst3_instances.exe $bundle dynamics 2>&1 | Tee-Object -FilePath reports/vst3-dynamics.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate installed VST3 with pluginval
         if: success() || (failure() && steps.vst3_instances.conclusion == 'failure')
         shell: pwsh
@@ -161,6 +167,7 @@ jobs:
             reports/vst3-instances.json
             reports/vst3-stereo-instances.txt
             reports/vst3-compressor-instances.json
+            reports/vst3-dynamics.log
             input-compressor-*.png
             stereo-architect-*.png
             spectral-eq-*.png
