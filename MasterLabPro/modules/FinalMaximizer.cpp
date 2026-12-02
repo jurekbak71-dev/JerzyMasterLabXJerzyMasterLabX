@@ -11,31 +11,33 @@
 
 namespace {
 constexpr uint32_t count=MLP_FINAL_MAXIMIZER_PARAMETER_COUNT;
-enum Parameter : uint32_t { drive, ceiling, density, clip, attack, release, transient, stereoLink, adaptive, bypass };
-constexpr std::array<double,count> minimum{0.,-12.,0.,0.,.1,15.,0.,0.,0.,0.};
-constexpr std::array<double,count> maximum{24.,-.1,100.,100.,3.,600.,100.,100.,1.,1.};
-constexpr std::array<double,count> initial{0.,-1.,0.,0.,1.,110.,30.,100.,1.,0.};
-constexpr std::array<const char*,count> names{"Input Gain","Ceiling","Density","Soft Clip","Attack","Release","Transient Preserve","Stereo Link","Adaptive Release","Bypass"};
-constexpr std::array<const char*,count> units{"dB","dBTP","%","%","ms","ms","%","%","",""};
+enum Parameter : uint32_t { drive, ceiling, density, clip, attack, release, transient, stereoLink, adaptive, bypass, upward, emphasis };
+constexpr std::array<double,count> minimum{0.,-12.,0.,0.,.1,15.,0.,0.,0.,0.,0.,0.};
+constexpr std::array<double,count> maximum{24.,-.1,100.,100.,3.,600.,100.,100.,1.,1.,12.,100.};
+constexpr std::array<double,count> initial{0.,-1.,0.,0.,1.,110.,30.,100.,1.,0.,0.,0.};
+constexpr std::array<const char*,count> names{"Input Gain","Ceiling","Density","Soft Clip","Attack","Release","Transient Preserve","Stereo Link","Adaptive Release","Bypass","Upward Compress","Transient Emphasis"};
+constexpr std::array<const char*,count> units{"dB","dBTP","%","%","ms","ms","%","%","","","dB","%"};
 constexpr uint32_t stateBytes=4+count*4;
+constexpr uint32_t legacyCount=10,legacyStateBytes=4+legacyCount*4;
 constexpr uint32_t detectorTaps=65,detectorDelay=(detectorTaps-1)/2;
 constexpr uint32_t protectionRadius=26,maxDelay=5000;
 constexpr float reconstructionMargin=.900f;
+constexpr bool isSwitch(uint32_t index) noexcept {return index==adaptive||index==bypass;}
 
 constexpr auto makeParameters(){
  std::array<MlpParameterDescriptor,count> out{};
  for(uint32_t i=0;i<count;++i){
   uint32_t flags=MLP_PARAMETER_AUTOMATABLE;
   if(i==attack||i==release)flags|=MLP_PARAMETER_LOGARITHMIC;
-  if(i>=adaptive)flags|=MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM;
+  if(isSwitch(i))flags|=MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM;
   out[i]={sizeof(MlpParameterDescriptor),i+1,flags,0,names[i],units[i],minimum[i],maximum[i],
-          initial[i],initial[i],i>=adaptive?1.:0.,20.};
+          initial[i],initial[i],isSwitch(i)?1.:0.,20.};
  }
  return out;
 }
 constexpr auto parameters=makeParameters();
 constexpr MlpModuleDescriptor descriptor{
- sizeof(MlpModuleDescriptor),MLP_ABI_MAJOR,MLP_ABI_MINOR,1,
+ sizeof(MlpModuleDescriptor),MLP_ABI_MAJOR,MLP_ABI_MINOR,2,
  MLP_FINAL_MAXIMIZER_TYPE_HI,MLP_FINAL_MAXIMIZER_TYPE_LO,
  MLP_CAP_STATE|MLP_CAP_STEREO|MLP_CAP_NONLINEAR|MLP_CAP_CONCURRENT_STATE_READ,
  2,2,count,0,"Final Maximizer","Stereo loudness, oversampled soft clipping and lookahead peak limiting","Dynamics",parameters.data()
@@ -158,6 +160,8 @@ struct MlpInstance {
  float smoothing=0.f,slowRelease=0.f,densitySmoothing=0.f;
  float inputGain=1.f,outputCeiling=1.f,attackAlpha=0.f,releaseAlpha=0.f;
  float rms=0.f,fast=0.f,densityGain=1.f,densityTarget=1.f;
+ float inputRms=0.f,transientBody=0.f,bodyAlpha=0.f,emphasisAlpha=0.f;
+ float upwardGain=1.f,upwardTarget=1.f,emphasisGain=1.f,emphasisTarget=1.f;
  MlpInstance() noexcept {
   for(uint32_t i=0;i<count;++i)targets[i].store(float(initial[i]),std::memory_order_relaxed);
  }
@@ -171,11 +175,16 @@ void updateControls(MlpInstance& p) noexcept {
  if(v[attack]!=p.lastControl[2]){p.attackAlpha=alpha(p.rate,v[attack]*.001);p.lastControl[2]=v[attack];}
  if(v[release]!=p.lastControl[3]){p.releaseAlpha=alpha(p.rate,v[release]*.001);p.lastControl[3]=v[release];}
  const float level=decibels(std::sqrt(p.rms));
- const float upward=std::clamp((-15.f-level)*.42f,0.f,6.f)*std::clamp((level+65.f)/18.f,0.f,1.f);
- const float downward=std::clamp((level+15.f)*.40f,0.f,7.f);
+ const float densityLift=std::clamp((-15.f-level)*.42f,0.f,6.f)*std::clamp((level+65.f)/18.f,0.f,1.f);
+ const float densityCut=std::clamp((level+15.f)*.40f,0.f,7.f);
  const float accent=std::clamp((p.fast-p.rms)/(p.rms+1.e-5f),0.f,1.f);
- const float densityDb=(upward-downward)*v[density]*.01f*(1.f-accent*v[transient]*.01f);
+ const float densityDb=(densityLift-densityCut)*v[density]*.01f*(1.f-accent*v[transient]*.01f);
  p.densityTarget=amplitude(densityDb);
+ const float inputLevel=decibels(std::sqrt(p.inputRms));
+ const float lift=std::clamp((-15.f-inputLevel)/22.f,0.f,1.f)*std::clamp((inputLevel+68.f)/18.f,0.f,1.f);
+ p.upwardTarget=amplitude(lift*v[upward]);
+ const float onset=std::clamp((p.fast-p.transientBody*1.25f)/(p.transientBody+1.e-5f),0.f,1.f);
+ p.emphasisTarget=amplitude(.06f*v[emphasis]*onset);
 }
 
 const MlpModuleDescriptor* MLP_CALL describe(){return &descriptor;}
@@ -189,6 +198,8 @@ void MLP_CALL reset(MlpInstance* p){
  if(!p)return;
  for(auto& channel:p->channels)channel=Channel{};
  p->clock=0;p->rms=p->fast=0.f;p->densityTarget=p->densityGain=1.f;
+ p->inputRms=p->transientBody=0.f;
+ p->upwardGain=p->upwardTarget=p->emphasisGain=p->emphasisTarget=1.f;
  p->lastControl.fill(-100.f);
  for(uint32_t i=0;i<count;++i)p->values[i]=p->targets[i].load(std::memory_order_relaxed);
  p->peaks.store(pack(-120.f,-120.f),std::memory_order_relaxed);
@@ -200,13 +211,14 @@ MlpResult MLP_CALL prepare(MlpInstance* p,double rate,uint32_t frames,uint32_t c
  p->rate=rate;p->maxFrames=frames;
  p->lookahead=uint32_t(std::ceil(rate*.006))+detectorDelay+protectionRadius;
  p->smoothing=alpha(rate,.020);p->slowRelease=alpha(rate,.120);p->densitySmoothing=alpha(rate,.012);
+ p->bodyAlpha=alpha(rate,.035);p->emphasisAlpha=alpha(rate,.0015);
  (void)peakPhases();(void)ml::fir4::phases();
  reset(p);return MLP_OK;
 }
 MlpResult MLP_CALL setParameter(MlpInstance* p,uint32_t id,double value){
  if(!p||id<1||id>count||!std::isfinite(value))return MLP_ERROR_ARGUMENT;
  const uint32_t i=id-1;
- p->targets[i].store(float(std::clamp(i>=adaptive?std::round(value):value,minimum[i],maximum[i])),std::memory_order_relaxed);
+ p->targets[i].store(float(std::clamp(isSwitch(i)?std::round(value):value,minimum[i],maximum[i])),std::memory_order_relaxed);
  return MLP_OK;
 }
 MlpResult MLP_CALL getParameter(const MlpInstance* p,uint32_t id,double* value){
@@ -232,10 +244,16 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* context){
   const uint32_t time=p->clock++;
   if((time&15u)==0)updateControls(*p);
   const std::array<float,2> input{clean(context->audio[0][frame]),clean(context->audio[1][frame])};
-  const float drivePower=(input[0]*input[0]+input[1]*input[1])*.5f*p->inputGain*p->inputGain;
+  const float inputPower=(input[0]*input[0]+input[1]*input[1])*.5f;
+  const float drivePower=inputPower*p->inputGain*p->inputGain;
+  p->inputRms=smooth(p->inputRms,inputPower,p->slowRelease);
   p->rms=smooth(p->rms,drivePower,p->slowRelease);
   p->fast=smooth(p->fast,drivePower,p->attackAlpha);
   p->densityGain=smooth(p->densityGain,p->densityTarget,p->densitySmoothing);
+  p->transientBody=smooth(p->transientBody,drivePower,p->bodyAlpha);
+  p->emphasisGain=smooth(p->emphasisGain,p->emphasisTarget,p->emphasisAlpha);
+  p->upwardGain=smooth(p->upwardGain,p->upwardTarget,p->densitySmoothing);
+  const float dynamicsGain=p->upwardGain*p->emphasisGain;
 
   std::array<float,2> dry{},wet{},forecast{},protect{};
   const float amount=v[clip]*.01f;
@@ -243,7 +261,7 @@ MlpResult MLP_CALL process(MlpInstance* p,const MlpProcessContext* context){
    auto& channel=p->channels[c];
    dry[c]=channel.dry.tick(input[c],latency(p));
    inputPeak=std::max(inputPeak,channel.inputPeak.tick(dry[c]));
-   const float coloured=channel.colour.tick(input[c]*p->inputGain*p->densityGain,amount,p->outputCeiling);
+   const float coloured=channel.colour.tick(input[c]*p->inputGain*p->densityGain*dynamicsGain,amount,p->outputCeiling);
    wet[c]=channel.wet.tick(coloured,p->lookahead);
    const float peak=channel.limiterPeak.tick(coloured);
    forecast[c]=channel.anticipate.tick(peak,time,p->lookahead-detectorDelay+protectionRadius+1);
@@ -292,17 +310,18 @@ MlpResult MLP_CALL saveState(const MlpInstance* p,void* destination,uint32_t cap
  return MLP_OK;
 }
 MlpResult MLP_CALL loadState(MlpInstance* p,const void* source,uint32_t bytes){
- if(!p||!source||bytes!=stateBytes)return MLP_ERROR_ARGUMENT;
+ if(!p||!source||(bytes!=stateBytes&&bytes!=legacyStateBytes))return MLP_ERROR_ARGUMENT;
  const auto* src=static_cast<const uint8_t*>(source);
  const auto read=[src](uint32_t offset){
   uint32_t word=0;for(uint32_t i=0;i<4;++i)word|=uint32_t(src[offset+i])<<(8*i);return word;
  };
  if(read(0)!=0x3158414du)return MLP_ERROR_STATE;
  std::array<float,count> state{};
- for(uint32_t i=0;i<count;++i){
+ const uint32_t storedParameters=bytes==legacyStateBytes?legacyCount:count;
+ for(uint32_t i=0;i<storedParameters;++i){
   state[i]=std::bit_cast<float>(read(4+4*i));
   if(!std::isfinite(state[i])||state[i]<minimum[i]||state[i]>maximum[i]||
-     (i>=adaptive&&std::round(state[i])!=state[i]))return MLP_ERROR_STATE;
+     (isSwitch(i)&&std::round(state[i])!=state[i]))return MLP_ERROR_STATE;
  }
  for(uint32_t i=0;i<count;++i)p->targets[i].store(state[i],std::memory_order_relaxed);
  return MLP_OK;

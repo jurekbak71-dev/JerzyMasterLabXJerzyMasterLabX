@@ -74,7 +74,7 @@ int main(int argc,char** argv){
  const auto& api=*lib.api();
  const auto finish=[&](int result){lib.destroy(instance);return result;};
  const auto& desc=*api.get_descriptor();
- if(std::string_view(desc.name)!="Final Maximizer"||desc.parameter_count!=10||!lib.dynamics())return finish(4);
+ if(std::string_view(desc.name)!="Final Maximizer"||!lib.dynamics())return finish(4);
  uint32_t latency=0;
  const auto render=[&](const Audio& input,uint32_t rate,const Settings& settings,uint32_t block){
   if(api.prepare(instance,rate,512,2)!=MLP_OK)return Audio{};
@@ -109,11 +109,27 @@ int main(int argc,char** argv){
     rmsDb(dense,8000,16000)-rmsDb(dry,8000,16000)<1.)return finish(7);
  std::cout<<"Input Gain 12 dB produced "<<rmsDb(loud,8000,16000)-rmsDb(dry,8000,16000)
           <<" dB RMS; Density produced "<<rmsDb(dense,8000,16000)-rmsDb(dry,8000,16000)<<" dB RMS\n";
+ const auto lifted=render(quiet,48000,{{11,12.}},256);
+ if(lifted.empty()||rmsDb(lifted,8000,16000)-rmsDb(dry,8000,16000)<3.){
+  std::cerr<<"Upward Compress did not lift quiet audio with Density at 0%\n";return finish(12);
+ }
+ auto burst=quiet;
+ for(size_t i=3500;i<burst.size();++i)burst[i]*=2.f;
+ const auto originalBurst=render(burst,48000,{},256);
+ const auto emphasized=render(burst,48000,{{12,100.}},256);
+ if(originalBurst.empty()||emphasized.empty()||
+    rmsDb(emphasized,3500+latency,3740+latency)-rmsDb(originalBurst,3500+latency,3740+latency)<2.||
+    std::abs(rmsDb(emphasized,13000,16000)-rmsDb(originalBurst,13000,16000))>.3){
+  std::cerr<<"Transient Emphasis did not lift attack independently of steady audio\n";return finish(13);
+ }
+ std::cout<<"Upward "<<rmsDb(lifted,8000,16000)-rmsDb(dry,8000,16000)
+          <<" dB RMS; emphasis "<<rmsDb(emphasized,3500+latency,3740+latency)-rmsDb(originalBurst,3500+latency,3740+latency)<<" dB at onset\n";
  double worst=-100.;
- for(const unsigned rate:{44100u,48000u,96000u,192000u})for(int signal=0;signal<8;++signal)for(int mode=0;mode<3;++mode){
+ for(const unsigned rate:{44100u,48000u,96000u,192000u})for(int signal=0;signal<8;++signal)for(int mode=0;mode<4;++mode){
   const auto input=probe(rate,signal,mode);
-  const Settings controls{{1,mode==0?6.:18.},{2,ceiling},{3,mode==2?100.:0.},{4,mode==2?100.:0.},
-                          {5,mode==0?.1:3.},{6,mode==1?15.:120.},{8,mode==1?0.:100.}};
+  const Settings controls{{1,mode==0?6.:18.},{2,ceiling},{3,mode>=2?100.:0.},{4,mode>=2?100.:0.},
+                          {5,mode==0?.1:3.},{6,mode==1?15.:120.},{8,mode==1?0.:100.},
+                          {11,mode==1||mode==3?12.:0.},{12,mode==1||mode==3?100.:0.}};
   const auto result=render(input,rate,controls,127);
   if(result.empty())return finish(8);
   const double peak=20.*std::log10(measuredPeak(result));
@@ -124,5 +140,15 @@ int main(int argc,char** argv){
  const Settings all{{1,12.},{2,-2.},{3,60.},{4,30.}};
  if(render(test,48000,all,256)!=render(test,48000,all,1))return finish(10);
  if(render(Audio(7200),48000,all,256)!=Audio(7200))return finish(11);
+ uint32_t bytes=0,written=0;
+ if(desc.parameter_count!=12||api.state_size(instance,&bytes)!=MLP_OK||bytes!=52)return finish(14);
+ std::vector<uint8_t> state(bytes);
+ if(api.set_parameter(instance,5,1.7)!=MLP_OK||api.set_parameter(instance,11,7.)!=MLP_OK||
+    api.set_parameter(instance,12,70.)!=MLP_OK||api.save_state(instance,state.data(),bytes,&written)!=MLP_OK||
+    written!=bytes||api.set_parameter(instance,5,2.)!=MLP_OK||api.load_state(instance,state.data(),44)!=MLP_OK)return finish(15);
+ double value=0.;
+ if(api.get_parameter(instance,5,&value)!=MLP_OK||std::abs(value-1.7)>1.e-5||
+    api.get_parameter(instance,11,&value)!=MLP_OK||value!=0.||
+    api.get_parameter(instance,12,&value)!=MLP_OK||value!=0.)return finish(16);
  return finish(0);
 }

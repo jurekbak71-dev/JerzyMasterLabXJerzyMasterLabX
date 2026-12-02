@@ -4,6 +4,8 @@
 
 Input Gain podaje do +24 dB na kompresję Density. Density podnosi niższe poziomy i kompresuje wysokie. Detekcja opiera się na mocy stereo i dwóch obwiedniach. Transient Preserve zmniejsza działanie Density na narastających transjentach. Limit końcowy działa niezależnie od tej funkcji.
 
+Upward Compress podnosi cichsze składniki o maksymalnie 12 dB. Detektor mierzy poziom przed Input Gain. Wzmocnienie wraca do zera przy wysokich poziomach oraz pod progiem ciszy. Transient Emphasis dozuje krótkie wzmocnienie ataku do 6 dB na podstawie różnicy szybkiej obwiedni i wolniejszej obwiedni korpusu. Oba regulatory działają niezależnie od Density, a ich wynik trafia do soft clippera i limitera. Identyfikatory 11 i 12 dopisano na końcu. Po odczycie poprzedniego stanu oba regulatory mają wartość 0.
+
 Soft Clip ma gładkie kolano oraz nadpróbkowanie 4×. Dodaje do toru skorygowaną różnicę po filtracji FIR. Dry ma 32 próbki opóźnienia zgodne z parą interpolator–decymator. Przy ustawieniu Soft Clip 0% składowa różnicowa zanika.
 
 Limiter wykorzystuje detektor 4× i dwa okna maksimum. Szersze okno zapowiada przyszły szczyt, a krótsze ogranicza wzmocnienie przy bezpośrednio sąsiadujących próbkach. Attack reguluje tempo redukcji. Release ustawia czas powrotu, a Adaptive Release dostosowuje go do bieżącej redukcji. Stereo Link pozwala wybrać wspólne albo częściowo niezależne sterowanie obydwoma kanałami. Tor końcowy stosuje zapas ok. 0,92 dB względem wskazanego sufitu. Zapas uwzględnia ograniczenia detekcji 4× i wynik niezależnych testów wyjścia.
@@ -12,7 +14,7 @@ Lookahead przewiduje szczyt o około 6 ms. PDC modułu to `ceil(0.006 * sampleRa
 
 ## GUI i wskazania
 
-Panel racka i jego widok Focus zawierają osiem automatyzowalnych suwaków, Adaptive Release, bypass i Delta Listen. Trzy osobno przełączane krzywe pokazują INPUT TP, OUTPUT TP i redukcję limitera. Maksima oraz redukcję mierzy DSP. Historia opiera się na czasie próbek. Wykres odczytuje wyniki bloków w odstępach odświeżania GUI. Szczyt całego pliku mierzy test offline. Miernik LUFS w czasie rzeczywistym, automatyczny cel LUFS i dither pozostają poza tym wdrożeniem.
+Panel racka i jego widok Focus zawierają dziesięć automatyzowalnych suwaków, Adaptive Release, bypass i Delta Listen. Trzy osobno przełączane krzywe pokazują INPUT TP, OUTPUT TP i redukcję limitera. Maksima oraz redukcję mierzy DSP. Historia opiera się na czasie próbek. Wykres odczytuje wyniki bloków w odstępach odświeżania GUI. Szczyt całego pliku mierzy test offline. Lookahead i detekcja 4× pozostają stałe. Miernik LUFS w czasie rzeczywistym, automatyczny cel LUFS i dither pozostają poza tym wdrożeniem.
 
 ## Pomiary
 

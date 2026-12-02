@@ -70,10 +70,20 @@ int main(int argc,char** argv){
  const auto source=tone(1000.,.25);
  Audio delayed(frames);
  std::copy_n(source.begin(),frames-delay,delayed.begin()+delay);
- const Settings tape{{2,100.},{5,18.},{6,19000.},{7,36.},{11,0.}};
+ const auto initial=render(source,{},256);
+ const auto driven=render(source,{{5,24.}},256);
+ if(initial.empty()||driven.empty()||initial==delayed||driven==initial||
+    relativeDb(initial,1000.,2000.)< -41.||
+    amplitudeAt(driven,2000.)<1.10*amplitudeAt(initial,2000.)){
+  std::cerr<<"Factory Sound Exciter must add harmonics and respond to Drive without band setup\n";return finish(16);
+ }
+ std::cout<<"Factory Tape H2 "<<relativeDb(initial,1000.,2000.)
+          <<" dBc, Drive 24 dB H2 "<<relativeDb(driven,1000.,2000.)<<" dBc\n";
+ const Settings neutral{{1,0.},{2,0.},{3,0.},{4,0.}};
+ const Settings tape{{1,0.},{2,100.},{3,0.},{4,0.},{5,18.},{6,19000.},{7,36.},{11,0.}};
  auto bypass=tape;bypass.emplace_back(12,1.);
  auto dry=tape;dry.emplace_back(8,0.);
- if(render(source,{},256)!=delayed||render(source,bypass,256)!=delayed||render(source,dry,256)!=delayed){
+ if(render(source,neutral,256)!=delayed||render(source,bypass,256)!=delayed||render(source,dry,256)!=delayed){
   std::cerr<<"Neutral, bypass or zero mix failed latency-aligned null\n";return finish(5);
  }
  const auto wet=render(source,tape,256);
@@ -81,7 +91,7 @@ int main(int argc,char** argv){
  const double h2=relativeDb(wet,1000.,2000.),h3=relativeDb(wet,1000.,3000.);
  std::cout<<"1 kHz Tape H2 "<<h2<<" dBc; H3 "<<h3<<" dBc\n";
  if(h2< -45.||h3< -42.||h2> -12.||h3> -10.)return finish(7);
- const auto aliases=render(tone(11000.,.45),{{3,100.},{5,18.},{6,19000.},{7,36.},{11,0.}},256);
+ const auto aliases=render(tone(11000.,.45),{{1,0.},{2,0.},{3,100.},{4,0.},{5,18.},{6,19000.},{7,36.},{11,0.}},256);
  if(aliases.empty())return finish(8);
  const double fold=relativeDb(aliases,11000.,15000.);
  std::cout<<"11 kHz folded H3 "<<fold<<" dBc\n";

@@ -17,7 +17,7 @@ using namespace ml::fir4;
 constexpr uint32_t stateBytes=4+4*count;
 constexpr std::array<double,count> minimum{0.,0.,0.,0.,0.,2500.,0.,0.,-12.,0.,0.,0.};
 constexpr std::array<double,count> maximum{100.,100.,100.,100.,24.,20000.,100.,100.,6.,4.,1.,1.};
-constexpr std::array<double,count> initial{0.,0.,0.,0.,9.,16000.,20.,100.,0.,0.,1.,0.};
+constexpr std::array<double,count> initial{0.,20.,30.,55.,15.5,16000.,35.,100.,0.,0.,1.,0.};
 constexpr std::array<const char*,count> names{"Low","Mid","High","Bus","Drive","Tone","Bias","Mix","Output","Character","Auto Gain","Bypass"};
 constexpr std::array<const char*,count> units{"%","%","%","%","dB","Hz","%","%","dB","","",""};
 
@@ -28,7 +28,7 @@ constexpr auto makeParameters(){
   if(i==tone)flags|=MLP_PARAMETER_LOGARITHMIC;
   if(i>=character)flags|=MLP_PARAMETER_INTEGER|MLP_PARAMETER_ENUM;
   out[i]={sizeof(MlpParameterDescriptor),i+1,flags,0,names[i],units[i],minimum[i],maximum[i],
-          initial[i],initial[i],i>=character?1.:0.,20.};
+          initial[i],i<=bus?0.:initial[i],i>=character?1.:0.,20.};
  }
  return out;
 }
@@ -95,7 +95,7 @@ struct MlpInstance {
  std::array<float,characterCount> weights{};
  std::array<float,4> levels{};
  float smoothing=0.f,attack=0.f,release=0.f,dcAlpha=0.f,lowAlpha=0.f,highAlpha=0.f;
- float toneAlpha=0.f,powerAlpha=0.f,makeupAlpha=0.f,trim=1.f;
+ float toneAlpha=0.f,powerAlpha=0.f,makeupAlpha=0.f,trim=1.f,harmonicStrength=1.f;
  float inputPower=0.f,wetPower=0.f,makeup=1.f;
  std::array<float,4> lastControl{-1.f,-1.f,-1.f,100.f};
  double rate=48000.;
@@ -110,6 +110,7 @@ void updateControls(MlpInstance& p) noexcept {
  const auto& v=p.values;
  if(v[drive]!=p.lastControl[0]||v[bias]!=p.lastControl[1]){
   const float gain=std::pow(10.f,v[drive]*.05f),amount=v[bias]*.01f;
+  p.harmonicStrength=std::pow(10.f,(v[drive]-18.f)*.045f);
   const std::array<float,characterCount> gains{gain,gain*1.17f,gain*.79f,gain*1.35f,gain*1.04f};
   const std::array<float,characterCount> offsets{.035f+.075f*v[drive]/24.f+.30f*amount,
      .10f+.36f*amount,.015f+.10f*amount,-.10f-.32f*amount,.18f*amount};
@@ -147,7 +148,7 @@ float harmonic(const MlpInstance& p,float x,float gainControl) noexcept {
   if(voice==tape)shaped+=.08f*(p.values[drive]/24.f)*std::tanh(z*std::abs(z));
   delta+=p.weights[voice]*(shaped/transfer.gain-input*transfer.slope);
  }
- return delta;
+ return delta*p.harmonicStrength;
 }
 
 void processPhase(MlpInstance& p,uint32_t phase,const std::array<float,4>& amounts) noexcept {

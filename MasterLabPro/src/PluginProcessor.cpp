@@ -1033,7 +1033,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
     title.setFont(juce::FontOptions(15.f,juce::Font::bold));
     constexpr std::array<size_t,8> stabilizerIndices{0,2,3,6,7,8,1,4};
     for(size_t i=0;i<faderCount();++i){
-     const auto parameter=info.parameters[stabilizer?stabilizerIndices[i]:i];
+     const auto parameter=info.parameters[stabilizer?stabilizerIndices[i]:maximizer&&i>=8?i+2:i];
      auto& f=faders[i];
      f.label.setText(parameter.name,juce::dontSendNotification);
      f.label.setFont(juce::FontOptions(12.f));
@@ -1202,7 +1202,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
    }
   }
  private:
-  size_t faderCount() const noexcept {return exciter?faders.size():faders.size()-1;}
+  size_t faderCount() const noexcept {return maximizer?10u:exciter?9u:8u;}
   void bindChoice(Choice& control,const PluginProcessor::EditorParameterInfo& parameter,const juce::StringArray& values){
    control.label.setText(parameter.name,juce::dontSendNotification);control.label.setFont(juce::FontOptions(12.f));
    control.box.setName(parameter.name);control.box.addItemList(values,1);
@@ -1430,7 +1430,7 @@ class PluginRackEditor final:public juce::AudioProcessorEditor,private juce::Tim
   double timeWindowMs=1000.*fftSize/48000.;
   std::array<float,MLP_STABILIZER_RESPONSE_SIZE> response{};
   FaderLook faderLook;
-  std::array<Fader,9> faders;
+  std::array<Fader,10> faders;
   std::array<Choice,3> choices;
   std::array<StudioButton,3> traceButtons{StudioButton{"BEFORE"},StudioButton{"AFTER"},StudioButton{"DELTA"}};
   StudioPillSwitch tame{"Tame Transients"},deltaListen{"Delta"};

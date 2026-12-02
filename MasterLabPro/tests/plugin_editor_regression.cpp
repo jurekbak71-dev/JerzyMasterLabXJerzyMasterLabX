@@ -584,7 +584,7 @@ int main(int argc,char** argv){
  auto exciter=create();exciter->prepareToPlay(48000,256);
  state.modules[0].typeHi=MLP_SOUND_EXCITER_TYPE_HI;
  state.modules[0].typeLo=MLP_SOUND_EXCITER_TYPE_LO;
- state.modules[0].parameters={{5,18.},{6,19000.},{7,36.},{11,0.}};
+ state.modules[0].parameters.clear();
  if(!ml::RackStateCodec::encode(state,bytes))return 157;
  exciter->setStateInformation(bytes.data(),int(bytes.size()));
  editor.reset(exciter->createEditor());tiles=find<ml::RackTiles>(*editor);
@@ -593,16 +593,19 @@ int main(int argc,char** argv){
  auto* exciterPanel=named(*editor,"Sound Exciter Panel");
  if(!exciterPanel)return 159;
  auto* mid=dynamic_cast<juce::Slider*>(named(*exciterPanel,"Mid"));
+ auto* exciterDrive=dynamic_cast<juce::Slider*>(named(*exciterPanel,"Drive"));
+ auto* exciterBus=dynamic_cast<juce::Slider*>(named(*exciterPanel,"Bus"));
  auto* voice=dynamic_cast<juce::ComboBox*>(named(*exciterPanel,"Character"));
  auto* autoGain=dynamic_cast<juce::Button*>(named(*exciterPanel,"Auto Gain"));
- if(!mid||!voice||!autoGain||mid->getValue()!=0.||voice->getNumItems()!=5||autoGain->getToggleState())return 160;
+ if(!mid||!exciterDrive||!exciterBus||!voice||!autoGain||exciterBus->getValue()<.50||
+    voice->getNumItems()!=5||!autoGain->getToggleState())return 160;
  voice->setSelectedId(3,juce::sendNotificationSync);
  if(std::abs(exciter->getParameters().getUnchecked(9)->getValue()-.5f)>.001f)return 161;
  voice->setSelectedId(1,juce::sendNotificationSync);
  juce::AudioBuffer<float> exciterAudio(2,256);juce::MidiBuffer exciterMidi;
  std::array<double,2> cosine{},sine{};
  for(int block=0;block<192;++block){
-  if(block==84)mid->setValue(1.,juce::sendNotificationSync);
+  if(block==84)exciterDrive->setValue(1.,juce::sendNotificationSync);
   for(int i=0;i<256;++i){
    const auto at=block*256+i;
    const float value=.25f*float(std::sin(2.*std::numbers::pi*1000.*at/48000.));
@@ -621,7 +624,7 @@ int main(int argc,char** argv){
  }
  const auto h2Before=std::hypot(cosine[0],sine[0])*2./(24*256);
  const auto h2After=std::hypot(cosine[1],sine[1])*2./(24*256);
- if(!(h2Before<.0005&&h2After>.002&&exciter->getLatencySamples()==32)){
+ if(!(h2Before>.001&&h2After>1.10*h2Before&&exciter->getLatencySamples()==32)){
   std::cerr<<"Sound Exciter rack H2 "<<h2Before<<" -> "<<h2After<<", latency "<<exciter->getLatencySamples()<<'\n';return 162;
  }
  for(int i=0;i<5;++i){juce::Thread::sleep(40);juce::Timer::callPendingTimersSynchronously();}
@@ -633,7 +636,7 @@ int main(int argc,char** argv){
  if(!exciterPanel->getLocalBounds().contains(mid->getBounds())||mid->getHeight()<8||
     !saveSnapshot(*editor,"sound-exciter-compact.png"))return 165;
  editor.reset();exciter->releaseResources();
- std::cout<<"PASS Sound Exciter rack, Character attachment and PDC, H2 amplitude "
+ std::cout<<"PASS Sound Exciter factory state, Drive, Character attachment and PDC, H2 amplitude "
           <<h2Before<<" -> "<<h2After<<'\n';
 
  auto maximizer=create();maximizer->prepareToPlay(48000,256);
@@ -649,7 +652,10 @@ int main(int argc,char** argv){
  if(!maximizerPanel)return 168;
  auto* drive=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Input Gain"));
  auto* ceiling=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Ceiling"));
- if(!drive||!ceiling||drive->getValue()!=0.||drive->getSliderStyle()!=juce::Slider::LinearHorizontal)return 169;
+ auto* upwardControl=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Upward Compress"));
+ auto* emphasisControl=dynamic_cast<juce::Slider*>(named(*maximizerPanel,"Transient Emphasis"));
+ if(!drive||!ceiling||!upwardControl||!emphasisControl||drive->getValue()!=0.||
+    drive->getSliderStyle()!=juce::Slider::LinearHorizontal)return 169;
  juce::AudioBuffer<float> maxAudio(2,256);juce::MidiBuffer maxMidi;
  double dryMaxPower=0.,drivenMaxPower=0.;
  float limitedPeak=0.f;
@@ -676,11 +682,31 @@ int main(int argc,char** argv){
  }
  auto* maxVisual=named(*maximizerPanel,"Final Maximizer Visualizer");
  if(!maxVisual||maxVisual->getComponentID()!="maximizer-visualizer-live")return 171;
+ drive->setValue(0.,juce::sendNotificationSync);
+ upwardControl->setValue(.75,juce::sendNotificationSync);
+ emphasisControl->setValue(.65,juce::sendNotificationSync);
+ if(std::abs(maximizer->getParameters().getUnchecked(10)->getValue()-.75f)>.001f||
+    std::abs(maximizer->getParameters().getUnchecked(11)->getValue()-.65f)>.001f)return 177;
+ double liftedPower=0.;
+ for(int block=0;block<130;++block){
+  for(int i=0;i<256;++i){
+   const float value=.08f*float(std::sin(2.*std::numbers::pi*1000.*(block*256+i)/48000.));
+   maxAudio.setSample(0,i,value);maxAudio.setSample(1,i,value);
+  }
+  maximizer->processBlock(maxAudio,maxMidi);
+  if(block>=98)for(int i=0;i<256;++i){
+   const auto value=double(maxAudio.getSample(0,i));liftedPower+=value*value;
+  }
+ }
+ if(liftedPower<2.*dryMaxPower){
+  std::cerr<<"Maximizer Upward Compress slider did not lift quiet audio: "<<liftedPower<<'\n';return 178;
+ }
  editor->setSize(1586,992);
  if(!saveSnapshot(*editor,"final-maximizer-rack.png"))return 172;
  editor->setSize(800,500);
- if(!maximizerPanel->getLocalBounds().contains(ceiling->getBounds())||ceiling->getHeight()<8||
-    !saveSnapshot(*editor,"final-maximizer-compact.png"))return 173;
+ for(auto* slider:{ceiling,upwardControl,emphasisControl})
+  if(!maximizerPanel->getLocalBounds().contains(slider->getBounds())||slider->getHeight()<8)return 173;
+ if(!saveSnapshot(*editor,"final-maximizer-compact.png"))return 179;
  auto* maxFocus=named(*maximizerPanel,"MODULE FOCUS");
  if(!maxFocus)return 174;
  click(*maxFocus);
